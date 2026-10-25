@@ -454,21 +454,24 @@ gameInfo<NumT> Game<NumT>::currentDecision() const {
     for (int i = 0; i < playerNum; i++)
         if (!ftag[i] && !atag[i]) activePlayers++;
 
-    return gameInfo<NumT> {
-        .playerNum = playerNum,
-        .remainPlayerNum = activePlayers,
-        .stateCode = stateCode,
-        .pot = getPot(),
-        .chipsToCall = request.chipsToCall,
-        .playerCommited = getPlayerCommited(active),
-        .winRate = calcEquity(active, 12288),
-        .positionStr = pos[active],
-        .handCards = hands[active],
-        .publicCards = getKnownPubCards(),
-        .handType = HandType<NumT>::evaluate(getHands(active)),
-        .legalActions = request.legalActions,
-        .raiseCount = raiseCount,
-    };
+    // Field-by-field assignment instead of a designated-initializer list:
+    // designated initializers are C++20, which MSVC rejects under this
+    // project's C++17 baseline and GCC only tolerates as an extension.
+    gameInfo<NumT> info{};
+    info.playerNum = playerNum;
+    info.remainPlayerNum = activePlayers;
+    info.stateCode = stateCode;
+    info.pot = getPot();
+    info.chipsToCall = request.chipsToCall;
+    info.playerCommited = getPlayerCommited(active);
+    info.winRate = calcEquity(active, 12288);
+    info.positionStr = pos[active];
+    info.handCards = hands[active];
+    info.publicCards = getKnownPubCards();
+    info.handType = HandType<NumT>::evaluate(getHands(active));
+    info.legalActions = request.legalActions;
+    info.raiseCount = raiseCount;
+    return info;
 }
 
 template<typename NumT>

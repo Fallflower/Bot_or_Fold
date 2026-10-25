@@ -85,7 +85,16 @@ git submodule update --init --recursive
 
 ### 构建 GUI
 
+Windows 上直接执行 `cmake -S . -B build` 会优先选中 Visual Studio 生成器。两种工具链都已支持，按需选择：
+
 ```bash
+# MinGW-w64（与 GitHub Actions 一致，推荐）
+cmake -S . -B build-mingw -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build-mingw --target holdem_gui -j 4
+```
+
+```bash
+# Linux / macOS，或 Windows 上的 Visual Studio
 cmake -S . -B build
 cmake --build build --target holdem_gui -j 4
 ```

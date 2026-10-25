@@ -7,7 +7,7 @@ CLAUDE.md
 *log*.txt
 
 /main
-build/
+build*/
 Android/.deps/
 Android/.gradle/
 Android/app/.cxx/

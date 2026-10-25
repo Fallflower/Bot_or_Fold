@@ -52,9 +52,21 @@ target_include_directories(holdem_core PUBLIC
 # Compiler flags
 # ============================================================================
 
-target_compile_options(holdem_core PRIVATE
-    -Wall -Wextra
-)
+# MSVC has no /Wextra equivalent, so keep the warning flags per compiler
+# family instead of passing the GCC spelling to every generator. /utf-8 is
+# required because the sources hold UTF-8 text (Chinese comments and the
+# suit glyphs) while MSVC otherwise assumes the system code page, which
+# breaks string literals with C2001/C4819. Every target that compiles a
+# project source needs these, so they live in one variable rather than being
+# repeated -- but they are applied per target, never via a directory-wide
+# add_compile_options, so EUI-NEO's vendored build is left alone.
+if(MSVC)
+    set(HOLDEM_CXX_FLAGS /W4 /utf-8)
+else()
+    set(HOLDEM_CXX_FLAGS -Wall -Wextra)
+endif()
+
+target_compile_options(holdem_core PRIVATE ${HOLDEM_CXX_FLAGS})
 
 # ============================================================================
 # CLI application
@@ -65,6 +77,7 @@ if(HOLDEM_BUILD_CLI)
         src/cli/main.cpp
     )
     target_link_libraries(holdem_cli PRIVATE holdem_core)
+    target_compile_options(holdem_cli PRIVATE ${HOLDEM_CXX_FLAGS})
 endif()
 
 # ============================================================================
@@ -153,6 +166,7 @@ if(HOLDEM_BUILD_GUI)
         set_target_properties(holdem_gui PROPERTIES OUTPUT_NAME "bot-or-fold")
     endif()
     target_link_libraries(holdem_gui PRIVATE holdem_core)
+    target_compile_options(holdem_gui PRIVATE ${HOLDEM_CXX_FLAGS})
     eui_neo_configure_app(holdem_gui)
     add_custom_command(TARGET holdem_gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -208,18 +222,22 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(game_api_test tests/game_api_test.cpp)
     target_link_libraries(game_api_test PRIVATE holdem_core)
+    target_compile_options(game_api_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME game_api COMMAND game_api_test)
 
     add_executable(game_controller_test tests/game_controller_test.cpp)
     target_link_libraries(game_controller_test PRIVATE holdem_core)
+    target_compile_options(game_controller_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME game_controller COMMAND game_controller_test)
 
     add_executable(handType_evaluate_test tests/handType_evaluate_test.cpp)
     target_link_libraries(handType_evaluate_test PRIVATE holdem_core)
+    target_compile_options(handType_evaluate_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME handType_evaluate COMMAND handType_evaluate_test)
 
     add_executable(pot_calculator_test tests/pot_calculator_test.cpp)
     target_link_libraries(pot_calculator_test PRIVATE holdem_core)
+    target_compile_options(pot_calculator_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME pot_calculator COMMAND pot_calculator_test)
 endif()
 
