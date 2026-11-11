@@ -1,12 +1,13 @@
 #include "botPlayer.h"
 #include "gameLog.h"
 #include <algorithm>
-#include <chrono>
 #include <random>
 
-static std::mt19937 rng(std::chrono::steady_clock::now().time_since_epoch().count());
-static std::uniform_int_distribution<int> dist100(0, 99);
-static int pct() { return dist100(rng); }
+template<typename NumT>
+int BotPlayer<NumT>::pct() {
+    std::uniform_int_distribution<int> dist(0, 99);
+    return dist(*rng_);
+}
 
 // ---- Preflop hand scoring ----
 template<typename NumT>

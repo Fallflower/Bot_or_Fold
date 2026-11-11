@@ -8,7 +8,10 @@
 #include "botPlayer.h"
 #include "gameLog.h"
 #include "gameState.h"
+#include "gameConfig.h"
+#include <cstdint>
 #include <memory>
+#include <random>
 #include <iostream>
 
 extern const std::string stateStr[];
@@ -22,12 +25,16 @@ private:
 
     int playerNum;
     std::vector<std::unique_ptr<Player<NumT>>> players;
-    int inic;       // initial chips
-    int hpi;        // humanPlayerIndex
+    std::vector<SeatKind> seatKinds_;
+    int inic;            // initial chips
+    int localViewSeat_;  // 本地视图座位；-1 表示无本地座位（服务端）
     int dealer;
     int stateCode;  // 0, 1, 2, 3, 4
     int commit[4];  // Chips commitment of each round (2 means big blind)
     Position pos;
+    TableRules rules_;
+    // 牌局自己的随机源；calcEquity/calcWinRate 为 const，但需要派生线程种子。
+    mutable std::mt19937_64 rng_;
 
     int active;     // index: active player
     int lastBet;    // index: the last player who bet
@@ -41,7 +48,7 @@ private:
 
     void init_game();
     void reset_tags();
-    void init_players(const HumanPlayer<NumT>&, const int&);
+    void init_players(const std::vector<SeatSpec>& seats);
     void init_blinds();
     void checkState();
     void applyAction(const ActionCommand& command);
@@ -75,7 +82,11 @@ private:
     std::vector<int> getWinners(const std::vector<int>& eligiblePlayers) const;  // 计算 eligiblePlayers 中的赢家
 public:
     Game(int pn = 3, int d = 0);
+    // 离线兼容构造：一个本地真人 + 其余 Bot。
     Game(const Position& posInfo, const int& initialChips, const HumanPlayer<NumT>& humanPlayer, const int &humanPlayerPosIndex);
+    // 服务端/多真人构造：座位类型、规则、庄家与随机种子全部显式传入。
+    Game(const TableRules& rules, std::vector<SeatSpec> seats,
+         int dealerIndex, std::uint64_t seed, int localViewSeat = -1);
     ~Game();
 
     void show(std::ostream& out = std::cout) const;
@@ -84,11 +95,22 @@ public:
     int getChipsToCall() const { return isEnd() ? 0 : commit[stateCode] - chips[active][stateCode]; }
     int getState() const { return stateCode; }
 
+    int seatCount() const { return playerNum; }
+    int activeSeat() const { return isEnd() ? -1 : active; }
+    SeatKind seatKind(int seat) const;
+    bool isBotTurn() const { return !isEnd() && seatKind(active) == SeatKind::Bot; }
+
     gameInfo<NumT> currentDecision() const;
     DecisionRequest decisionRequest() const;
     void submitAction(const ActionCommand& command);
+    // 服务端入口：动作必须来自当前行动座位。
+    void submitActionForSeat(int seat, const ActionCommand& command);
     void advanceBot();
-    bool isHumanTurn() const { return !isEnd() && active == hpi; }
+    bool isHumanTurn() const {
+        return !isEnd() && localViewSeat_ >= 0 && active == localViewSeat_;
+    }
+    // 按座位脱敏的视图；seat < 0 表示无本地座位的旁观/服务端视角。
+    TableSnapshot snapshotForSeat(int seat) const;
     TableSnapshot snapshot() const;
     RoundResult settleRound();
 

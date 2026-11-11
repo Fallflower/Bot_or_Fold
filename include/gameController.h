@@ -1,22 +1,10 @@
 #ifndef HOLDEM_GAME_CONTROLLER_H
 #define HOLDEM_GAME_CONTROLLER_H
 
+#include "gameConfig.h"
 #include "gameState.h"
 #include <memory>
 #include <string>
-
-enum class GameMode {
-    Standard,
-    ShortDeck
-};
-
-struct GameConfig {
-    std::string playerName;
-    int playerCount = 2;
-    int initialChips = 200;
-    int humanPlayerIndex = 0;
-    GameMode mode = GameMode::Standard;
-};
 
 enum class ControllerState {
     Setup,

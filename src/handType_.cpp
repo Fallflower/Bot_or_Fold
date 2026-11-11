@@ -2,6 +2,7 @@
 #include "resource_locator.h"
 #include <fstream>
 #include <climits>
+#include <mutex>
 
 
 #define SUIT_0_MASK   0x1111111111111ULL
@@ -10,13 +11,28 @@
 #define SUIT_3_MASK   0x8888888888888ULL
 #define BIT_SUM_0     0x5555555555555ULL
 #define BIT_SUM_1     0x3333333333333ULL
-// File-scoped ranker instance (not a global)
+// 每种牌型各持有一份只读查表实例。标准牌与 Short Deck 的 key 空间不同，
+// 不能共用同一个全局实例，否则同进程多桌混跑时会互相覆盖。
 namespace {
-    advancedHandType s_ranker;
+template<typename NumT>
+advancedHandType& rankerInstance() {
+    static advancedHandType instance;
+    return instance;
+}
+} // namespace
+
+template<typename NumT>
+bool ensureAdvancedRanker(const std::string& resourcePath) {
+    static std::once_flag flag;
+    static bool loaded = false;
+    std::call_once(flag, [&resourcePath]() {
+        loaded = rankerInstance<NumT>().load(resourcePath);
+    });
+    return loaded;
 }
 
 bool initAdvancedRanker(const std::string& resourcePath) {
-    return s_ranker.load(resourcePath);
+    return ensureAdvancedRanker<CARDNUM>(resourcePath);
 }
 
 // Compress rank bits: for each of the 13 ranks, count how many suits are present
@@ -80,7 +96,7 @@ void advancedHandType::convert(std::unordered_map<uint64_t, int>& strength_map) 
     loaded = true;
 }
 
-int advancedHandType::operator[](const uint64_t& hash) {
+int advancedHandType::operator[](const uint64_t& hash) const {
     auto it = flush_map.find(hash);
     if (it != flush_map.end()) return it->second;
 
@@ -117,7 +133,7 @@ int advancedEvaluate(const std::vector<Card<NumT>>& cards) {
     int best_rank = INT_MAX;
     forEachCombination(ints, 5, [&](int a, int b, int c, int d, int e) {
         uint64_t mask = (1ULL << a) | (1ULL << b) | (1ULL << c) | (1ULL << d) | (1ULL << e);
-        int rank = s_ranker[mask];
+        int rank = rankerInstance<NumT>()[mask];
         if (rank >= 0 && rank < best_rank) best_rank = rank;
     });
 
@@ -127,3 +143,5 @@ int advancedEvaluate(const std::vector<Card<NumT>>& cards) {
 // Explicit instantiations
 template int advancedEvaluate<CARDNUM>(const std::vector<Card<CARDNUM>>&);
 template int advancedEvaluate<SHORT_CARDNUM>(const std::vector<Card<SHORT_CARDNUM>>&);
+template bool ensureAdvancedRanker<CARDNUM>(const std::string&);
+template bool ensureAdvancedRanker<SHORT_CARDNUM>(const std::string&);

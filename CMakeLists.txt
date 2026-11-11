@@ -239,6 +239,26 @@ if(BUILD_TESTING)
     target_link_libraries(pot_calculator_test PRIVATE holdem_core)
     target_compile_options(pot_calculator_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME pot_calculator COMMAND pot_calculator_test)
+
+    add_executable(snapshot_redaction_test tests/snapshot_redaction_test.cpp)
+    target_link_libraries(snapshot_redaction_test PRIVATE holdem_core)
+    target_compile_options(snapshot_redaction_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME snapshot_redaction COMMAND snapshot_redaction_test)
+
+    add_executable(seed_determinism_test tests/seed_determinism_test.cpp)
+    target_link_libraries(seed_determinism_test PRIVATE holdem_core)
+    target_compile_options(seed_determinism_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME seed_determinism COMMAND seed_determinism_test)
+
+    add_executable(multi_mode_test tests/multi_mode_test.cpp)
+    target_link_libraries(multi_mode_test PRIVATE holdem_core)
+    target_compile_options(multi_mode_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME multi_mode COMMAND multi_mode_test)
+
+    add_executable(resource_root_test tests/resource_root_test.cpp)
+    target_link_libraries(resource_root_test PRIVATE holdem_core)
+    target_compile_options(resource_root_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME resource_root COMMAND resource_root_test)
 endif()
 
 # ============================================================================

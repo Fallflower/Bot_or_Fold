@@ -2,6 +2,7 @@
 #define __BOT_PLAYER_H__
 
 #include "player.h"
+#include <random>
 
 enum HandTier {
     TIER_PREMIUM = 4,
@@ -14,11 +15,18 @@ enum HandTier {
 template<typename NumT = CARDNUM>
 class BotPlayer : public Player<NumT> {
 public:
-    BotPlayer(const std::string &name, int startingChips) : Player<NumT>(name, startingChips) {}
+    BotPlayer(const std::string &name, int startingChips)
+        : Player<NumT>(name, startingChips),
+          ownedRng_(std::random_device{}()), rng_(&ownedRng_) {}
+
+    // 牌局应当注入自己的随机源，避免多桌并发共享全局 RNG。
+    BotPlayer(const std::string &name, int startingChips, std::mt19937_64& rng)
+        : Player<NumT>(name, startingChips), rng_(&rng) {}
 
     ACTION makeAction(const gameInfo<NumT>& info, int &betAmount) override;
 
 private:
+    int pct();
     int calcPreflopScore(const gameInfo<NumT>& info) const;
     HandTier getTier(int score) const;
 
@@ -26,6 +34,9 @@ private:
     ACTION actFlop(const gameInfo<NumT>& info, int &betAmount, bool mw);
     ACTION actTurn(const gameInfo<NumT>& info, int &betAmount, bool mw);
     ACTION actRiver(const gameInfo<NumT>& info, int &betAmount, bool mw);
+
+    std::mt19937_64 ownedRng_;
+    std::mt19937_64* rng_ = nullptr;
 };
 
 #endif

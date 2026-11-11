@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <mutex>
 #include <system_error>
 #include <vector>
 
@@ -14,6 +15,9 @@
 #endif
 
 namespace {
+
+std::mutex g_resourceRootMutex;
+std::filesystem::path g_resourceRoot;
 
 std::filesystem::path executableDirectory() {
 #if defined(_WIN32)
@@ -61,6 +65,16 @@ std::filesystem::path executableDirectory() {
 
 namespace holdem::resources {
 
+void setResourceRoot(const std::filesystem::path& root) {
+    std::lock_guard<std::mutex> lock(g_resourceRootMutex);
+    g_resourceRoot = root;
+}
+
+std::filesystem::path resourceRoot() {
+    std::lock_guard<std::mutex> lock(g_resourceRootMutex);
+    return g_resourceRoot;
+}
+
 std::filesystem::path locate(const std::string& relativePath) {
     namespace fs = std::filesystem;
     const fs::path requested(relativePath);
@@ -73,6 +87,17 @@ std::filesystem::path locate(const std::string& relativePath) {
     if (requested.is_absolute()) {
         candidates.push_back(requested);
     } else {
+        const fs::path root = resourceRoot();
+        if (!root.empty()) {
+            candidates.push_back(root / requested);
+            candidates.push_back(root / "resources" / requested);
+            // 服务端通常直接把 --resources 指向 resources/ 目录；
+            // 此时 "resources/x.bin" 需要去掉前缀后相对该目录解析。
+            const std::string resourcesPrefix = "resources/";
+            if (relativePath.rfind(resourcesPrefix, 0) == 0) {
+                candidates.push_back(root / relativePath.substr(resourcesPrefix.size()));
+            }
+        }
         candidates.push_back(requested);
         candidates.push_back(fs::current_path(error) / requested);
         error.clear();

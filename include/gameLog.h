@@ -5,7 +5,15 @@
 #include <string>
 #include <ctime>
 
-class GameLog {
+// 引擎只依赖这个最小接口，服务端可注入带 table/hand 前缀的实现。
+class IGameLog {
+public:
+    virtual ~IGameLog() = default;
+    virtual void write(const std::string& msg) = 0;
+    virtual void writeLine(const std::string& msg) = 0;
+};
+
+class GameLog final : public IGameLog {
     std::ofstream file_;
 public:
     GameLog(const std::string& filename) {
@@ -22,12 +30,12 @@ public:
         file_ << "\n=== Game Log End ===\n\n";
     }
 
-    void write(const std::string& msg) {
+    void write(const std::string& msg) override {
         file_ << msg;
         file_.flush();
     }
 
-    void writeLine(const std::string& msg) {
+    void writeLine(const std::string& msg) override {
         file_ << msg << '\n';
         file_.flush();
     }
@@ -37,6 +45,6 @@ public:
     void flush() { file_.flush(); }
 };
 
-inline GameLog* g_log = nullptr;
+inline IGameLog* g_log = nullptr;
 
 #endif

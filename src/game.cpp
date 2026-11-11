@@ -9,6 +9,37 @@
 
 const std::string stateStr[] = {"preflop", "flop", "turn", "river", "end"};
 
+namespace {
+
+TableRules legacyRules(int initialChips) {
+    TableRules rules;
+    rules.initialChips = initialChips;
+    return rules;
+}
+
+std::vector<SeatSpec> legacySeats(int playerCount, int initialChips,
+                                  const std::string& humanName, int humanIndex) {
+    std::vector<SeatSpec> seats;
+    seats.reserve(static_cast<std::size_t>(playerCount));
+    int botNumber = 1;
+    for (int i = 0; i < playerCount; ++i) {
+        if (i == humanIndex) {
+            seats.push_back({humanName, initialChips, SeatKind::LocalHuman});
+        } else {
+            seats.push_back({"BP" + std::to_string(botNumber++),
+                             initialChips, SeatKind::Bot});
+        }
+    }
+    return seats;
+}
+
+std::uint64_t randomSeed() {
+    std::random_device device;
+    return (static_cast<std::uint64_t>(device()) << 32) ^ device();
+}
+
+} // namespace
+
 template<typename NumT>
 void Game<NumT>::init_game() {
     chips = new int*[playerNum];
@@ -43,22 +74,42 @@ void Game<NumT>::reset_tags() {
 }
 
 template<typename NumT>
-void Game<NumT>::init_players(const HumanPlayer<NumT>& p, const int& c) {
-    for (int i = 1; i < playerNum; i++)
-        players.push_back(std::make_unique<BotPlayer<NumT>>("BP"+std::to_string(i), c));
-    players.insert(players.begin() + hpi, std::make_unique<HumanPlayer<NumT>>(p));
+void Game<NumT>::init_players(const std::vector<SeatSpec>& seats) {
+    players.clear();
+    seatKinds_.clear();
+    players.reserve(seats.size());
+    seatKinds_.reserve(seats.size());
+    for (const SeatSpec& seat : seats) {
+        switch (seat.kind) {
+        case SeatKind::LocalHuman:
+            players.push_back(std::make_unique<HumanPlayer<NumT>>(seat.name, seat.chips));
+            break;
+        case SeatKind::RemoteHuman:
+            players.push_back(std::make_unique<RemotePlayer<NumT>>(seat.name, seat.chips));
+            break;
+        case SeatKind::Bot:
+        default:
+            players.push_back(std::make_unique<BotPlayer<NumT>>(
+                seat.name, seat.chips, rng_));
+            break;
+        }
+        seatKinds_.push_back(seat.kind);
+    }
 }
 
 template<typename NumT>
 void Game<NumT>::init_blinds() {
-    int sb = pos.find(" S B ");
-    int bb = pos.find(" B B ");
-    chips[sb][0] = 1;
-    chips[bb][0] = 2;
-    players[sb]->decChips(1);
-    players[bb]->decChips(2);
+    const int sb = pos.find(" S B ");
+    const int bb = pos.find(" B B ");
+    chips[sb][0] = rules_.smallBlind;
+    chips[bb][0] = rules_.bigBlind;
+    players[sb]->decChips(rules_.smallBlind);
+    players[bb]->decChips(rules_.bigBlind);
     lastBet = bb;
-    commit[0]=2;commit[1]=0;commit[2]=0;commit[3]=0;
+    commit[0] = rules_.bigBlind;
+    commit[1] = 0;
+    commit[2] = 0;
+    commit[3] = 0;
 }
 
 template<typename NumT>
@@ -114,6 +165,8 @@ double Game<NumT>::calcEquity(const int& pi, const int& simulations) const {
     int left_n = 5 - static_cast<int>(knownPubCards.size());
     Deck<NumT> simDeck(getHands(pi));   // 构造一个模拟牌堆，不含玩家pi的手牌和已知的公共牌
 
+    // 线程数取自 hardware_concurrency：同一进程/硬件下固定 seed 可复现；
+    // 跨机器复盘需要显式固定线程数（后续接入回放时处理）。
     int num_threads = std::thread::hardware_concurrency();
     if (num_threads == 0) num_threads = 4;  // fallback on platforms where it returns 0 (e.g. some Android NDK)
     if (num_threads > simulations) num_threads = simulations;
@@ -121,12 +174,16 @@ double Game<NumT>::calcEquity(const int& pi, const int& simulations) const {
 
     int per_thread = simulations / num_threads;
 
+    // 在主线程一次性派生线程种子，保证相同牌局种子下模拟结果可复现。
+    std::vector<std::uint64_t> threadSeeds(static_cast<std::size_t>(num_threads));
+    for (std::uint64_t& seed : threadSeeds) seed = rng_();
+
     std::vector<std::vector<double>> local_win(num_threads, std::vector<double>(playerNum, 0.0));
     std::vector<std::thread> threads;
 
     for (int t = 0; t < num_threads; t++) {
         threads.emplace_back([&, t]() {
-            std::mt19937 rng(std::random_device{}());
+            std::mt19937 rng(static_cast<std::mt19937::result_type>(threadSeeds[t]));
             int start = t * per_thread;
             int end = (t == num_threads - 1) ? simulations : start + per_thread;
 
@@ -170,12 +227,15 @@ std::vector<double> Game<NumT>::calcWinRate(const int& simulations) const {
         if (num_threads == 0) num_threads = 4;
         int per_thread = simulations / num_threads;
 
+        std::vector<std::uint64_t> threadSeeds(static_cast<std::size_t>(num_threads));
+        for (std::uint64_t& seed : threadSeeds) seed = rng_();
+
         std::vector<std::vector<double>> local_win(num_threads, std::vector<double>(playerNum, 0.0));
         std::vector<std::thread> threads;
 
         for (int t = 0; t < num_threads; t++) {
             threads.emplace_back([&, t]() {
-                std::mt19937 engin(std::random_device{}());
+                std::mt19937 engin(static_cast<std::mt19937::result_type>(threadSeeds[t]));
                 int start = t * per_thread;
                 int end = (t == num_threads - 1) ? simulations : start + per_thread;
 
@@ -267,27 +327,60 @@ std::vector<SidePot> Game<NumT>::calculateSidePots() const {
 }
 
 template<typename NumT>
-Game<NumT>::Game(int pn, int d): playerNum(pn), dealer(d), stateCode(0), raiseCount(0) {
+Game<NumT>::Game(int pn, int d)
+    : playerNum(pn), inic(0), localViewSeat_(-1), dealer(d), stateCode(0),
+      pos(pn, d), rules_{}, rng_(randomSeed()), raiseCount(0) {
     init_game();
-    deck_.shuffle();
+    deck_.shuffle(rng_);
     deck_.deal(playerNum, hands);
 }
 
 template<typename NumT>
-Game<NumT>::Game(const Position& p,const int& c, const HumanPlayer<NumT>& hp, const int& hppi)
-: playerNum(p.getPlayerNum()), inic(c), hpi(hppi), dealer(p.getDealer()), stateCode(0), pos(p), raiseCount(0) {
+Game<NumT>::Game(const Position& p, const int& c,
+                 const HumanPlayer<NumT>& hp, const int& hppi)
+    : Game(legacyRules(c),
+           legacySeats(p.getPlayerNum(), c, hp.getName(), hppi),
+           p.getDealer(), randomSeed(), hppi) {}
+
+template<typename NumT>
+Game<NumT>::Game(const TableRules& rules, std::vector<SeatSpec> seats,
+                 int dealerIndex, std::uint64_t seed, int localViewSeat)
+    : playerNum(static_cast<int>(seats.size())),
+      inic(rules.initialChips),
+      localViewSeat_(localViewSeat),
+      dealer(dealerIndex),
+      stateCode(0),
+      pos(static_cast<int>(seats.size()), dealerIndex),
+      rules_(rules),
+      rng_(seed),
+      raiseCount(0) {
+    if (playerNum < 2) {
+        throw Error(102, "System Error: at least two seats are required");
+    }
+    if (dealer < 0 || dealer >= playerNum) {
+        throw Error(102, "System Error: dealer index is out of range");
+    }
+    if (localViewSeat_ < -1 || localViewSeat_ >= playerNum) {
+        throw Error(102, "System Error: view seat is out of range");
+    }
+    if (rules_.initialChips < rules_.bigBlind) {
+        throw Error(102, "System Error: initial chips must cover the big blind");
+    }
+
     init_game();
-    init_players(hp, c);
+    init_players(seats);
     init_blinds();
-    deck_.shuffle();
+    deck_.shuffle(rng_);
     deck_.deal(playerNum, hands);
-    hands[hpi][0].show = 1;
-    hands[hpi][1].show = 1;
+    if (localViewSeat_ >= 0) {
+        hands[localViewSeat_][0].show = 1;
+        hands[localViewSeat_][1].show = 1;
+    }
     if constexpr (std::is_same_v<NumT, CARDNUM>) {
-        if (!initAdvancedRanker("resources/card5_dic_zipped.bin"))
+        if (!ensureAdvancedRanker<NumT>("resources/card5_dic_zipped.bin"))
             throw Error(101, "System Error: failed to load standard ranker data");
     } else if constexpr (std::is_same_v<NumT, SHORT_CARDNUM>) {
-        if (!initAdvancedRanker("resources/card5_dic_zipped_shortdeck.bin"))
+        if (!ensureAdvancedRanker<NumT>("resources/card5_dic_zipped_shortdeck.bin"))
             throw Error(101, "System Error: failed to load short-deck ranker data");
     }
 }
@@ -402,10 +495,14 @@ void Game<NumT>::showPlayerView(std::ostream& out) const {
     }
 
     out << "================================================================" << std::endl;
-    if (active != hpi)  // 非人类玩家行动时，显示思考提示
+    if (localViewSeat_ < 0) {
+        out << "Spectator view." << std::endl;
+    } else if (active != localViewSeat_) {  // 非本地玩家行动时，显示思考提示
         out << players[active]->getName() << " is thinking..." << std::endl;
-    else
-        out << "Your handType is: " << HandType<NumT>::evaluate(getHands(hpi)) << std::endl;
+    } else {
+        out << "Your handType is: "
+            << HandType<NumT>::evaluate(getHands(localViewSeat_)) << std::endl;
+    }
 }
 
 template<typename NumT>
@@ -423,7 +520,7 @@ DecisionRequest Game<NumT>::decisionRequest() const {
     if (isEnd()) return request;
 
     request.playerIndex = active;
-    request.human = active == hpi;
+    request.human = localViewSeat_ >= 0 && active == localViewSeat_;
     request.chipsToCall = getChipsToCall();
     request.maxRaise = players[active]->getChips();
 
@@ -477,12 +574,6 @@ gameInfo<NumT> Game<NumT>::currentDecision() const {
 template<typename NumT>
 void Game<NumT>::fold() {
     ftag[active] = 1;
-    // if (hpi == active) {    // 唯一的人类玩家选择弃牌，游戏结束
-    //     std::cout << "You folded. Better luck next time!" << std::endl;
-    //     stateCode = 4;
-    //     deck_.setShow(stateCode);
-    //     return;
-    // }
     checkState();
 }
 
@@ -580,9 +671,31 @@ void Game<NumT>::submitAction(const ActionCommand& command) {
 }
 
 template<typename NumT>
+SeatKind Game<NumT>::seatKind(int seat) const {
+    if (seat < 0 || seat >= playerNum) {
+        throw Error(102, "System Error: seat index is out of range");
+    }
+    return seatKinds_[static_cast<std::size_t>(seat)];
+}
+
+template<typename NumT>
+void Game<NumT>::submitActionForSeat(int seat, const ActionCommand& command) {
+    if (seat < 0 || seat >= playerNum) {
+        throw Error(102, "System Error: seat index is out of range");
+    }
+    if (isEnd()) {
+        throw Error(7, "System Error: round has ended");
+    }
+    if (seat != active) {
+        throw Error(11, "System Error: action does not come from the active seat");
+    }
+    submitAction(command);
+}
+
+template<typename NumT>
 void Game<NumT>::advanceBot() {
     if (isEnd()) throw Error(7, "System Error: round has ended");
-    if (isHumanTurn()) throw Error(8, "System Error: waiting for human action.");
+    if (!isBotTurn()) throw Error(8, "System Error: active seat is not a bot.");
 
     const auto info = currentDecision();
     int betAmount = 0;
@@ -607,18 +720,24 @@ void Game<NumT>::toAct() {
 }
 
 template<typename NumT>
-TableSnapshot Game<NumT>::snapshot() const {
+TableSnapshot Game<NumT>::snapshotForSeat(int viewerSeat) const {
+    if (viewerSeat < -1 || viewerSeat >= playerNum) {
+        throw Error(102, "System Error: view seat is out of range");
+    }
     TableSnapshot result;
     result.stateCode = stateCode;
     result.state = stateStr[stateCode];
     result.pot = getPot();
     result.dealerIndex = dealer;
     result.activePlayerIndex = isEnd() ? -1 : active;
-    result.humanPlayerIndex = hpi;
+    result.humanPlayerIndex = viewerSeat;
     result.roundEnded = isEnd();
     result.roundSettled = roundSettled;
-    result.awaitingHumanAction = isHumanTurn();
-    if (!isEnd()) result.decision = decisionRequest();
+    result.awaitingHumanAction =
+        !isEnd() && viewerSeat >= 0 && active == viewerSeat;
+    if (!isEnd() && viewerSeat >= 0 && viewerSeat == active) {
+        result.decision = decisionRequest();
+    }
 
     for (const auto& card : deck_.getPubCards()) {
         CardSnapshot cardView;
@@ -640,11 +759,11 @@ TableSnapshot Game<NumT>::snapshot() const {
         playerView.folded = ftag[i];
         playerView.allIn = atag[i];
         playerView.active = !isEnd() && i == active;
-        playerView.human = i == hpi;
+        playerView.human = viewerSeat >= 0 && i == viewerSeat;
         playerView.lastAction = players[i]->getLastAction();
         playerView.hasLastAction = playerView.lastAction.id >= 0;
 
-        const bool revealCards = (!isEnd() && i == hpi)
+        const bool revealCards = (!isEnd() && viewerSeat >= 0 && i == viewerSeat)
             || (isEnd() && !ftag[i]);
         if (revealCards)
             playerView.handType = HandType<NumT>::evaluate(getHands(i)).displayData();
@@ -665,6 +784,17 @@ TableSnapshot Game<NumT>::snapshot() const {
         result.pot = 0;
         for (const SidePot& sidePot : result.sidePots)
             result.pot += sidePot.amount;
+    }
+    return result;
+}
+
+template<typename NumT>
+TableSnapshot Game<NumT>::snapshot() const {
+    TableSnapshot result = snapshotForSeat(localViewSeat_);
+    // 兼容离线前端：本地视图在未结束时仍携带当前行动的决策信息。
+    // 在线视图请使用 snapshotForSeat(seat)，非行动座位不会收到 decision。
+    if (localViewSeat_ >= 0 && !isEnd()) {
+        result.decision = decisionRequest();
     }
     return result;
 }
@@ -731,11 +861,23 @@ RoundResult Game<NumT>::settleRound() {
         roundResult_.pots.push_back(std::move(potResult));
     }
 
-    if (players[hpi]->getChips() == 0) {
-        players[hpi]->setChips(inic);
-        roundResult_.humanToppedUp = true;
-        if (g_log)
-            g_log->writeLine("Unfortunately, you lost all chips. Chips Topped up.");
+    for (int i = 0; i < playerNum; ++i) {
+        if (players[i]->getChips() != 0) continue;
+        const SeatKind kind = seatKinds_[i];
+        const bool shouldRebuy =
+            (kind == SeatKind::LocalHuman && rules_.autoRebuyLocalOnBust)
+            || (kind == SeatKind::RemoteHuman && rules_.autoRebuyRemoteOnBust);
+        if (!shouldRebuy) continue;
+
+        players[i]->setChips(inic);
+        if (kind == SeatKind::LocalHuman) {
+            roundResult_.humanToppedUp = true;
+            if (g_log)
+                g_log->writeLine("Unfortunately, you lost all chips. Chips Topped up.");
+        } else if (g_log) {
+            g_log->writeLine(players[i]->getName()
+                + " busted and was re-bought.");
+        }
     }
     roundSettled = true;
     return roundResult_;
@@ -779,14 +921,19 @@ void Game<NumT>::nextRound() {
     pos.step();
     for (int i = 0; i < playerNum; i++) {
         players[i]->addActionHistory(actInfo());
-        if (i != hpi && players[i]->getChips() < inic) players[i]->setChips(inic); // 每轮给人机补筹码
+        if (seatKinds_[i] == SeatKind::Bot && rules_.topUpBotsEachHand
+            && players[i]->getChips() < inic) {
+            players[i]->setChips(inic);  // 每轮给 Bot 补筹码
+        }
     }
     init_blinds();
     deck_.reset();
-    deck_.shuffle();
+    deck_.shuffle(rng_);
     deck_.deal(playerNum, hands);
-    hands[hpi][0].show = 1;
-    hands[hpi][1].show = 1;
+    if (localViewSeat_ >= 0) {
+        hands[localViewSeat_][0].show = 1;
+        hands[localViewSeat_][1].show = 1;
+    }
 }
 
 // 显式实例化

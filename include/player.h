@@ -3,6 +3,7 @@
 
 #include "card.h"
 #include "handType.h"
+#include <stdexcept>
 #include <vector>
 
 enum ACTION {
@@ -74,6 +75,20 @@ public:
 		return actInfo();
 	}
 	std::string getName() const { return name; }
+};
+
+// 远程真人座位：行动必须由服务端通过网络接收后调用 submitActionForSeat，
+// 不允许引擎内部通过 makeAction 直接驱动。
+template<typename NumT = CARDNUM>
+class RemotePlayer : public Player<NumT> {
+public:
+	RemotePlayer(const std::string &name, int startingChips)
+		: Player<NumT>(name, startingChips) {}
+
+	ACTION makeAction(const gameInfo<NumT>&, int &) override {
+		throw std::logic_error(
+			"Remote player action must be submitted through the game API.");
+	}
 };
 
 
