@@ -1,7 +1,9 @@
 #include "game.h"
 #include "assistant.h"
 #include "cliMenu.h"
+#include "holdem/cli/online.h"
 #include <cstdlib>
+#include <string>
 
 template<typename NumT>
 void runGame(Position& pos, int chips, const std::string& name, int hppi) {
@@ -47,6 +49,14 @@ void runGame(Position& pos, int chips, const std::string& name, int hppi) {
 }
 
 int main(int argc, char* argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string argument = argv[i];
+        if (argument == "--connect" || argument == "--help"
+            || argument == "-h") {
+            return holdem::cli::runOnlineCli(argc, argv);
+        }
+    }
+
     setConsoleToUTF8();
 
     std::string name = (argc > 1) ? argv[1] : "";

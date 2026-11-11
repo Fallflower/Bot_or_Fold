@@ -110,6 +110,21 @@ endif()
 target_compile_options(holdem_net PRIVATE ${HOLDEM_CXX_FLAGS})
 
 # ============================================================================
+# Shared client library (GUI/CLI remote frontends)
+# ============================================================================
+
+add_library(holdem_client STATIC
+    src/client/remote_session.cpp
+    src/client/tcp_client_connection.cpp
+)
+target_include_directories(holdem_client PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(holdem_client PUBLIC
+    holdem_core holdem_protocol holdem_net Threads::Threads)
+target_compile_options(holdem_client PRIVATE ${HOLDEM_CXX_FLAGS})
+
+# ============================================================================
 # Authoritative game server
 # ============================================================================
 
@@ -142,8 +157,9 @@ endif()
 if(HOLDEM_BUILD_CLI)
     add_executable(holdem_cli
         src/cli/main.cpp
+        src/cli/online.cpp
     )
-    target_link_libraries(holdem_cli PRIVATE holdem_core)
+    target_link_libraries(holdem_cli PRIVATE holdem_core holdem_client)
     target_compile_options(holdem_cli PRIVATE ${HOLDEM_CXX_FLAGS})
 endif()
 
@@ -369,6 +385,19 @@ if(BUILD_TESTING)
     add_test(NAME server_integration COMMAND server_integration_test)
     set_tests_properties(server_integration PROPERTIES TIMEOUT 40)
 
+    add_executable(remote_session_test tests/remote_session_test.cpp)
+    target_link_libraries(remote_session_test PRIVATE holdem_client)
+    target_compile_options(remote_session_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME remote_session COMMAND remote_session_test)
+
+    add_executable(tcp_remote_session_test
+        tests/tcp_remote_session_test.cpp)
+    target_link_libraries(tcp_remote_session_test PRIVATE
+        holdem_client holdem_server_lib)
+    target_compile_options(tcp_remote_session_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME tcp_remote_session COMMAND tcp_remote_session_test)
+    set_tests_properties(tcp_remote_session PROPERTIES TIMEOUT 40)
+
     set(HOLDEM_TEST_TARGETS
         game_api_test
         game_controller_test
@@ -386,6 +415,8 @@ if(BUILD_TESTING)
         table_flow_test
         lobby_test
         server_integration_test
+        remote_session_test
+        tcp_remote_session_test
     )
     foreach(holdem_test_target IN LISTS HOLDEM_TEST_TARGETS)
         target_compile_options(${holdem_test_target} PRIVATE ${HOLDEM_TEST_FLAGS})

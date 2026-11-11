@@ -2,45 +2,27 @@
 #define HOLDEM_GAME_CONTROLLER_H
 
 #include "gameConfig.h"
-#include "gameState.h"
+#include "gameFrontend.h"
 #include <memory>
-#include <string>
 
-enum class ControllerState {
-    Setup,
-    BotThinking,
-    WaitingForHuman,
-    RoundFinished,
-    Error
-};
-
-struct ControllerView {
-    ControllerState state = ControllerState::Setup;
-    bool hasGame = false;
-    GameConfig config;
-    TableSnapshot table;
-    RoundResult roundResult;
-    std::string errorMessage;
-};
-
-class GameController {
+class GameController final : public IGameFrontend {
 public:
     GameController();
-    ~GameController();
+    ~GameController() override;
 
     GameController(const GameController&) = delete;
     GameController& operator=(const GameController&) = delete;
 
-    bool startGame(const GameConfig& config);
-    bool submitHumanAction(const ActionCommand& command);
-    bool advanceBot();
-    bool settleRound();
-    bool nextRound();
+    bool startGame(const GameConfig& config) override;
+    bool submitHumanAction(const ActionCommand& command) override;
+    bool advanceBot() override;
+    bool settleRound() override;
+    bool nextRound() override;
 
-    void returnToSetup();
-    void dismissError();
+    void returnToSetup() override;
+    void dismissError() override;
     // Returns the last published copy without reading the live game session.
-    ControllerView view() const;
+    ControllerView view() const override;
 
 private:
     struct Impl;
