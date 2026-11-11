@@ -1,0 +1,575 @@
+#include "holdem/server/room.h"
+
+#include <algorithm>
+#include <chrono>
+#include <string>
+#include <utility>
+
+namespace holdem::server {
+
+namespace {
+
+int remainingMs(TimePoint until, TimePoint now) {
+    if (until <= now) return 0;
+    return static_cast<int>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(until - now)
+            .count());
+}
+
+} // namespace
+
+Room::Room(std::string code, PlayerId ownerId, const std::string& ownerName,
+           protocol::RoomConfig config, RoomOptions options, SendFn send,
+           NowFn now)
+    : code_(std::move(code)),
+      ownerId_(ownerId),
+      config_(config),
+      options_(std::move(options)),
+      send_(std::move(send)),
+      now_(std::move(now)) {
+    if (config_.maxSeats < 2 || config_.maxSeats > 9) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::BadRequest,
+            "room maxSeats must be between 2 and 9");
+    }
+    if (config_.startingChips < 2) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::BadRequest,
+            "starting chips must cover the big blind");
+    }
+    if (ownerId_ == kNoPlayer) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::BadRequest,
+            "room owner must be a real player");
+    }
+    seats_.resize(static_cast<std::size_t>(config_.maxSeats));
+    for (Seat& seat : seats_) {
+        seat.chips = config_.startingChips;
+    }
+    members_.emplace(ownerId_, ownerName);
+}
+
+Room::~Room() = default;
+
+int Room::seatOf(PlayerId playerId) const {
+    if (playerId == kNoPlayer) return -1;
+    for (std::size_t i = 0; i < seats_.size(); ++i) {
+        if (seats_[i].playerId == playerId) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int Room::seatedHumanCount() const {
+    int count = 0;
+    for (const Seat& seat : seats_) {
+        if (seat.playerId != kNoPlayer && !seat.isBot) ++count;
+    }
+    return count;
+}
+
+void Room::requireMember(PlayerId playerId) const {
+    if (members_.find(playerId) == members_.end()) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::Unauthorized,
+            "player is not a member of this room");
+    }
+}
+
+void Room::requireSeatingPhase() const {
+    if (phase_ != protocol::RoomPhase::Waiting
+        && phase_ != protocol::RoomPhase::Settled) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "seats can only change between hands");
+    }
+}
+
+Room::Seat& Room::seatAt(PlayerId playerId) {
+    const int index = seatOf(playerId);
+    if (index < 0) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "player is not seated");
+    }
+    return seats_[static_cast<std::size_t>(index)];
+}
+
+const Room::Seat* Room::seatAt(PlayerId playerId) const {
+    const int index = seatOf(playerId);
+    return index < 0 ? nullptr : &seats_[static_cast<std::size_t>(index)];
+}
+
+void Room::clearSeat(int index) {
+    Seat& seat = seats_[static_cast<std::size_t>(index)];
+    if (seat.playerId != kNoPlayer && !seat.isBot) {
+        chipStacks_[seat.playerId] = seat.chips;
+    }
+    seat.playerId = kNoPlayer;
+    seat.name.clear();
+    seat.ready = false;
+    seat.connected = true;
+    seat.isBot = false;
+    seat.chips = config_.startingChips;
+    seat.disconnectedAt.reset();
+}
+
+void Room::join(PlayerId playerId, const std::string& name) {
+    if (closed_) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::RoomNotFound, "room is closed");
+    }
+    if (members_.find(playerId) != members_.end()) {
+        return;
+    }
+    if (static_cast<int>(members_.size()) >= config_.maxSeats) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::RoomFull, "room is full");
+    }
+    const bool hasEmptySeat = std::any_of(
+        seats_.begin(), seats_.end(),
+        [](const Seat& seat) { return seat.playerId == kNoPlayer; });
+    if (!hasEmptySeat) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::RoomFull, "room has no empty seat");
+    }
+    members_.emplace(playerId, name);
+    sendState();
+}
+
+void Room::leave(PlayerId playerId) {
+    requireMember(playerId);
+    if (phase_ == protocol::RoomPhase::InHand) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "cannot leave the room during a hand");
+    }
+
+    const int index = seatOf(playerId);
+    if (index >= 0) {
+        clearSeat(index);
+    }
+    members_.erase(playerId);
+    // 保留 cooldowns_：离开后重新加入同一房间不能重置换座/准备冷却。
+    chipStacks_.erase(playerId);
+
+    if (ownerId_ == playerId) {
+        ownerId_ = kNoPlayer;
+        for (const Seat& seat : seats_) {
+            if (seat.playerId != kNoPlayer && !seat.isBot
+                && members_.find(seat.playerId) != members_.end()) {
+                ownerId_ = seat.playerId;
+                break;
+            }
+        }
+        if (ownerId_ == kNoPlayer && !members_.empty()) {
+            ownerId_ = members_.begin()->first;
+        }
+    }
+
+    if (members_.empty()) {
+        closed_ = true;
+        phase_ = protocol::RoomPhase::Closed;
+        return;
+    }
+    sendState();
+}
+
+void Room::sit(PlayerId playerId, int seatIndex) {
+    requireMember(playerId);
+    requireSeatingPhase();
+    if (seatIndex < 0 || seatIndex >= config_.maxSeats) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::BadRequest, "seat index is out of range");
+    }
+
+    const int current = seatOf(playerId);
+    if (current == seatIndex) {
+        return;
+    }
+    if (current >= 0 && seats_[static_cast<std::size_t>(current)].ready) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "cancel ready before switching seats");
+    }
+
+    const TimePoint now = this->now();
+    Cooldowns& cooldowns = cooldowns_[playerId];
+    if (cooldowns.lastSeatChange.has_value()
+        && now < *cooldowns.lastSeatChange + options_.seatSwitchCooldown) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::RateLimited,
+            "seat switch cooldown: "
+                + std::to_string(remainingMs(
+                      *cooldowns.lastSeatChange
+                          + options_.seatSwitchCooldown,
+                      now))
+                + " ms remaining");
+    }
+
+    Seat& target = seats_[static_cast<std::size_t>(seatIndex)];
+    if (target.playerId != kNoPlayer) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::SeatTaken, "target seat is occupied");
+    }
+
+    const auto stored = chipStacks_.find(playerId);
+    const int chips = current >= 0
+        ? seats_[static_cast<std::size_t>(current)].chips
+        : (stored != chipStacks_.end() ? stored->second
+                                       : config_.startingChips);
+    if (current >= 0) {
+        clearSeat(current);
+    }
+
+    target.playerId = playerId;
+    target.name = members_.at(playerId);
+    target.ready = false;
+    target.connected = true;
+    target.isBot = false;
+    target.chips = chips;
+    target.disconnectedAt.reset();
+    cooldowns.lastSeatChange = now;
+    sendState();
+}
+
+void Room::stand(PlayerId playerId) {
+    requireMember(playerId);
+    requireSeatingPhase();
+    const int index = seatOf(playerId);
+    if (index < 0) return;
+    if (seats_[static_cast<std::size_t>(index)].ready) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "cancel ready before standing");
+    }
+    clearSeat(index);
+    // 站起不重置 lastSeatChange，防止“站起再坐下”绕过 1s 换座冷却。
+    sendState();
+}
+
+void Room::setReady(PlayerId playerId, bool ready) {
+    requireMember(playerId);
+    requireSeatingPhase();
+    const int index = seatOf(playerId);
+    if (index < 0) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "sit down before getting ready");
+    }
+
+    Seat& seat = seats_[static_cast<std::size_t>(index)];
+    if (seat.ready == ready) {
+        return;
+    }
+
+    const TimePoint now = this->now();
+    Cooldowns& cooldowns = cooldowns_[playerId];
+    if (ready) {
+        if (cooldowns.readyCancelledAt.has_value()
+            && now < *cooldowns.readyCancelledAt + options_.reReadyCooldown) {
+            throw protocol::ProtocolError(
+                protocol::ErrorCode::RateLimited,
+                "ready cooldown: "
+                    + std::to_string(remainingMs(
+                          *cooldowns.readyCancelledAt
+                              + options_.reReadyCooldown,
+                          now))
+                    + " ms remaining");
+        }
+        seat.ready = true;
+        cooldowns.readySetAt = now;
+        cooldowns.readyCancelledAt.reset();
+    } else {
+        if (cooldowns.readySetAt.has_value()
+            && now < *cooldowns.readySetAt + options_.readyCancelCooldown) {
+            throw protocol::ProtocolError(
+                protocol::ErrorCode::RateLimited,
+                "ready cancel cooldown: "
+                    + std::to_string(remainingMs(
+                          *cooldowns.readySetAt
+                              + options_.readyCancelCooldown,
+                          now))
+                    + " ms remaining");
+        }
+        seat.ready = false;
+        cooldowns.readySetAt.reset();
+        cooldowns.readyCancelledAt = now;
+    }
+    sendState();
+}
+
+void Room::startGame(PlayerId playerId) {
+    requireMember(playerId);
+    if (playerId != ownerId_) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::Unauthorized,
+            "only the room owner can start the game");
+    }
+    if (phase_ != protocol::RoomPhase::Waiting) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "the room is not waiting to start");
+    }
+    startHand(now());
+}
+
+void Room::nextHand(PlayerId playerId) {
+    requireMember(playerId);
+    if (playerId != ownerId_) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::Unauthorized,
+            "only the room owner can start the next hand");
+    }
+    if (phase_ != protocol::RoomPhase::Settled) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "the current hand has not settled");
+    }
+    phase_ = protocol::RoomPhase::Waiting;
+    startHand(now());
+}
+
+void Room::fillBots() {
+    if (!config_.fillWithBots) return;
+    for (std::size_t i = 0; i < seats_.size(); ++i) {
+        Seat& seat = seats_[i];
+        if (seat.playerId != kNoPlayer) continue;
+        seat.playerId = kBotIdBase + static_cast<PlayerId>(i);
+        seat.name = "Bot " + std::to_string(i + 1);
+        seat.ready = true;
+        seat.connected = true;
+        seat.isBot = true;
+        seat.chips = config_.startingChips;
+        seat.disconnectedAt.reset();
+    }
+}
+
+bool Room::canStart() const {
+    int humans = 0;
+    for (const Seat& seat : seats_) {
+        if (seat.playerId == kNoPlayer || seat.isBot) continue;
+        ++humans;
+        if (!seat.connected || !seat.ready) return false;
+    }
+    return humans >= 2;
+}
+
+void Room::startHand(TimePoint now) {
+    // 先验证真人条件，再补 Bot；失败的开局不应把空座位改成 Bot。
+    if (!canStart()) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "at least two connected, ready players are required");
+    }
+    fillBots();
+
+    // 引擎以 1/2 为盲注；低于大盲的真人若直接发牌会产生负筹码。
+    // 在线 MVP 统一按初始筹码补足，避免短码卡死牌局；Bot 每手补码。
+    for (Seat& seat : seats_) {
+        if (seat.playerId == kNoPlayer) continue;
+        if (seat.isBot || seat.chips < 2) {
+            seat.chips = config_.startingChips;
+        }
+    }
+
+    std::vector<SeatSpec> specs;
+    std::vector<PlayerId> playerIds;
+    for (const Seat& seat : seats_) {
+        if (seat.playerId == kNoPlayer) continue;
+        specs.push_back({seat.name, seat.chips,
+                         seat.isBot ? SeatKind::Bot
+                                    : SeatKind::RemoteHuman});
+        playerIds.push_back(seat.playerId);
+    }
+    if (specs.size() < 2 || specs.size() > 9) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "table must contain 2..9 seats");
+    }
+
+    const std::uint64_t handId = handNumber_ + 1;
+    const int dealerIndex =
+        static_cast<int>(handNumber_ % specs.size());
+
+    TableRules rules;
+    rules.initialChips = config_.startingChips;
+    rules.smallBlind = 1;
+    rules.bigBlind = 2;
+    rules.topUpBotsEachHand = true;
+    rules.autoRebuyLocalOnBust = true;
+    rules.autoRebuyRemoteOnBust = true;
+
+    TableConfig tableConfig;
+    tableConfig.roomCode = code_;
+    tableConfig.mode = config_.mode;
+    tableConfig.rules = rules;
+    tableConfig.seats = std::move(specs);
+    tableConfig.playerIds = std::move(playerIds);
+    tableConfig.dealerIndex = dealerIndex;
+    tableConfig.handId = handId;
+    tableConfig.seed = options_.seedBase + handNumber_;
+    tableConfig.actionTimeout = options_.actionTimeout;
+    tableConfig.botActionDelay = options_.botActionDelay;
+    tableConfig.nextHandInMs =
+        static_cast<int>(options_.nextHandDelay.count());
+
+    auto table = std::make_unique<TableActor>(
+        std::move(tableConfig),
+        [this](PlayerId id, const protocol::Envelope& envelope) {
+            sendEnvelope(id, envelope);
+        },
+        [this](const TableResult& result) { onTableSettled(result); });
+
+    phase_ = protocol::RoomPhase::InHand;
+    settledAt_.reset();
+    nextHandAt_.reset();
+    sendState();
+
+    try {
+        table->start(now);
+    } catch (...) {
+        phase_ = protocol::RoomPhase::Waiting;
+        sendState();
+        throw;
+    }
+    table_ = std::move(table);
+    ++handNumber_;
+}
+
+void Room::onTableSettled(const TableResult& result) {
+    for (std::size_t i = 0; i < result.playerIds.size(); ++i) {
+        const int index = seatOf(result.playerIds[i]);
+        if (index >= 0 && i < result.chips.size()) {
+            seats_[static_cast<std::size_t>(index)].chips = result.chips[i];
+        }
+    }
+    phase_ = protocol::RoomPhase::Settled;
+    settledAt_ = now();
+    nextHandAt_ = *settledAt_ + options_.nextHandDelay;
+    sendState();
+}
+
+void Room::submitAction(PlayerId playerId, std::uint64_t handId,
+                        std::uint64_t turnSeq, ACTION action, int amount,
+                        const std::string& requestId) {
+    requireMember(playerId);
+    if (phase_ != protocol::RoomPhase::InHand || !table_) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "no hand is in progress");
+    }
+    table_->submitAction(playerId, handId, turnSeq, action, amount,
+                         requestId, now());
+}
+
+void Room::disconnect(PlayerId playerId) {
+    const int index = seatOf(playerId);
+    if (index < 0) return;
+    Seat& seat = seats_[static_cast<std::size_t>(index)];
+    if (seat.isBot) return;
+    seat.connected = false;
+    seat.disconnectedAt = now();
+    sendState();
+}
+
+void Room::reconnect(PlayerId playerId) {
+    const int index = seatOf(playerId);
+    if (index < 0) return;
+    Seat& seat = seats_[static_cast<std::size_t>(index)];
+    seat.connected = true;
+    seat.disconnectedAt.reset();
+    sendState();
+}
+
+void Room::tick(TimePoint now) {
+    if (table_ && phase_ == protocol::RoomPhase::InHand) {
+        try {
+            table_->tick(now);
+        } catch (const std::exception&) {
+            // 房间调度必须继续运行；下一 tick 会重试超时/托管动作。
+        }
+    }
+
+    if (phase_ != protocol::RoomPhase::InHand) {
+        bool changed = false;
+        for (std::size_t i = 0; i < seats_.size(); ++i) {
+            Seat& seat = seats_[i];
+            if (seat.playerId == kNoPlayer || seat.isBot || seat.connected) {
+                continue;
+            }
+            if (seat.disconnectedAt.has_value()
+                && now >= *seat.disconnectedAt + options_.reconnectGrace) {
+                clearSeat(static_cast<int>(i));
+                changed = true;
+            }
+        }
+        if (changed) {
+            sendState();
+        }
+    }
+
+    if (phase_ == protocol::RoomPhase::Settled && nextHandAt_.has_value()
+        && now >= *nextHandAt_) {
+        if (canStart()) {
+            phase_ = protocol::RoomPhase::Waiting;
+            try {
+                startHand(now);
+            } catch (const std::exception&) {
+                phase_ = protocol::RoomPhase::Waiting;
+                nextHandAt_.reset();
+                sendState();
+            }
+        } else {
+            phase_ = protocol::RoomPhase::Waiting;
+            nextHandAt_.reset();
+            sendState();
+        }
+    }
+}
+
+protocol::RoomState Room::state() const {
+    protocol::RoomState state;
+    state.roomCode = code_;
+    state.ownerId = ownerId_;
+    state.phase = phase_;
+    state.config = config_;
+    state.seats.reserve(seats_.size());
+    for (std::size_t i = 0; i < seats_.size(); ++i) {
+        const Seat& seat = seats_[i];
+        if (seat.playerId == kNoPlayer) continue;
+        protocol::RoomSeat view;
+        view.seat = static_cast<int>(i);
+        view.playerId = seat.playerId;
+        view.name = seat.name;
+        view.ready = seat.ready;
+        view.connected = seat.connected;
+        view.isBot = seat.isBot;
+        state.seats.push_back(std::move(view));
+    }
+    return state;
+}
+
+std::optional<protocol::TableView> Room::tableViewFor(
+    PlayerId playerId) const {
+    if (!table_) return std::nullopt;
+    return table_->tableViewFor(playerId);
+}
+
+void Room::sendEnvelope(PlayerId playerId, protocol::Envelope envelope) {
+    if (send_ && playerId != kNoPlayer) {
+        send_(playerId, std::move(envelope));
+    }
+}
+
+void Room::sendState() {
+    const protocol::RoomState roomState = state();
+    const protocol::Envelope envelope =
+        protocol::makeMessage(protocol::message_type::roomState, roomState);
+    for (const auto& member : members_) {
+        sendEnvelope(member.first, envelope);
+    }
+}
+
+} // namespace holdem::server

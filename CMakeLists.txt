@@ -10,6 +10,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(HOLDEM_BUILD_CLI "Build the command-line frontend" ON)
 option(HOLDEM_BUILD_GUI "Build the EUI-NEO graphical frontend" ON)
+option(HOLDEM_BUILD_SERVER "Build the authoritative game server" ON)
 set(HOLDEM_VERSION "${PROJECT_VERSION}" CACHE STRING "Application version used in packages")
 set(HOLDEM_APP_ICON "" CACHE FILEPATH "Generated ICO or ICNS derived from assets/icon.png")
 string(REGEX MATCH "^[0-9]+(\\.[0-9]+)*" HOLDEM_BUNDLE_VERSION "${HOLDEM_VERSION}")
@@ -97,12 +98,42 @@ add_library(holdem_net STATIC
     src/net/frame.cpp
     src/net/memory_transport.cpp
     src/net/framed_transport.cpp
+    src/net/tcp.cpp
 )
 target_include_directories(holdem_net PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 target_link_libraries(holdem_net PUBLIC Threads::Threads)
+if(WIN32)
+    target_link_libraries(holdem_net PUBLIC ws2_32)
+endif()
 target_compile_options(holdem_net PRIVATE ${HOLDEM_CXX_FLAGS})
+
+# ============================================================================
+# Authoritative game server
+# ============================================================================
+
+add_library(holdem_server_lib STATIC
+    src/server/table.cpp
+    src/server/room.cpp
+    src/server/lobby.cpp
+    src/server/connection.cpp
+    src/server/server.cpp
+)
+target_include_directories(holdem_server_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(holdem_server_lib PUBLIC
+    holdem_core holdem_protocol holdem_net Threads::Threads)
+target_compile_options(holdem_server_lib PRIVATE ${HOLDEM_CXX_FLAGS})
+
+if(HOLDEM_BUILD_SERVER)
+    add_executable(holdem_server
+        src/server/main.cpp
+    )
+    target_link_libraries(holdem_server PRIVATE holdem_server_lib)
+    target_compile_options(holdem_server PRIVATE ${HOLDEM_CXX_FLAGS})
+endif()
 
 # ============================================================================
 # CLI application
@@ -317,6 +348,27 @@ if(BUILD_TESTING)
     target_compile_options(protocol_transport_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME protocol_transport COMMAND protocol_transport_test)
 
+    add_executable(room_rules_test tests/room_rules_test.cpp)
+    target_link_libraries(room_rules_test PRIVATE holdem_server_lib)
+    target_compile_options(room_rules_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME room_rules COMMAND room_rules_test)
+
+    add_executable(table_flow_test tests/table_flow_test.cpp)
+    target_link_libraries(table_flow_test PRIVATE holdem_server_lib)
+    target_compile_options(table_flow_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME table_flow COMMAND table_flow_test)
+
+    add_executable(lobby_test tests/lobby_test.cpp)
+    target_link_libraries(lobby_test PRIVATE holdem_server_lib)
+    target_compile_options(lobby_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME lobby COMMAND lobby_test)
+
+    add_executable(server_integration_test tests/server_integration_test.cpp)
+    target_link_libraries(server_integration_test PRIVATE holdem_server_lib)
+    target_compile_options(server_integration_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME server_integration COMMAND server_integration_test)
+    set_tests_properties(server_integration PROPERTIES TIMEOUT 40)
+
     set(HOLDEM_TEST_TARGETS
         game_api_test
         game_controller_test
@@ -330,6 +382,10 @@ if(BUILD_TESTING)
         frame_codec_test
         memory_transport_test
         protocol_transport_test
+        room_rules_test
+        table_flow_test
+        lobby_test
+        server_integration_test
     )
     foreach(holdem_test_target IN LISTS HOLDEM_TEST_TARGETS)
         target_compile_options(${holdem_test_target} PRIVATE ${HOLDEM_TEST_FLAGS})

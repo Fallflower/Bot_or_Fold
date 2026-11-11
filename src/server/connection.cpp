@@ -1,0 +1,181 @@
+#include "holdem/server/connection.h"
+
+#include "holdem/net/frame.h"
+
+#include <array>
+#include <chrono>
+#include <exception>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace holdem::server {
+
+namespace {
+constexpr std::size_t kMaxOutboundQueue = 256;
+constexpr int kMaxMessagesPerSecond = 100;
+} // namespace
+
+Connection::Connection(std::uint64_t id, net::TcpSocket socket,
+                       MessageFn onMessage, CloseFn onClose)
+    : id_(id),
+      socket_(std::move(socket)),
+      onMessage_(std::move(onMessage)),
+      onClose_(std::move(onClose)) {}
+
+Connection::~Connection() {
+    stop();
+}
+
+void Connection::start() {
+    if (started_.exchange(true)) return;
+    activeThreads_ = 2;
+    auto self = shared_from_this();
+    std::thread([self] { self->readLoop(); }).detach();
+    std::thread([self] { self->writeLoop(); }).detach();
+}
+
+void Connection::finishThread() {
+    if (activeThreads_.fetch_sub(1) == 1) {
+        std::lock_guard<std::mutex> lock(doneMutex_);
+        doneCv_.notify_all();
+    }
+}
+
+void Connection::waitClosed() {
+    std::unique_lock<std::mutex> lock(doneMutex_);
+    doneCv_.wait(lock, [this] { return activeThreads_.load() == 0; });
+}
+
+void Connection::markFailed() {
+    running_ = false;
+    socket_.shutdown();
+    cv_.notify_all();
+}
+
+void Connection::stop() {
+    running_ = false;
+    socket_.shutdown();
+    cv_.notify_all();
+    std::call_once(closeOnce_, [this] {
+        if (onClose_) onClose_();
+    });
+}
+
+void Connection::send(const protocol::Envelope& envelope) {
+    if (!running_) return;
+
+    std::string frame;
+    try {
+        frame = net::encodeFrame(protocol::serializeEnvelope(envelope));
+    } catch (const std::exception&) {
+        markFailed();
+        return;
+    }
+
+    bool overflow = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_) return;
+        if (outbound_.size() >= kMaxOutboundQueue) {
+            overflow = true;
+        } else {
+            outbound_.push_back(std::move(frame));
+        }
+    }
+    if (overflow) {
+        markFailed();
+        return;
+    }
+    cv_.notify_one();
+}
+
+void Connection::sendProtocolError(protocol::ErrorCode code,
+                                   const std::string& message) {
+    protocol::ErrorResponse error;
+    error.code = code;
+    error.message = message;
+    send(protocol::makeMessage(protocol::message_type::error, error));
+}
+
+void Connection::readLoop() {
+    std::array<char, 8192> buffer{};
+    net::FrameDecoder decoder;
+    auto windowStart = std::chrono::steady_clock::now();
+    int windowCount = 0;
+
+    while (running_) {
+        const std::ptrdiff_t received =
+            socket_.receiveSome(buffer.data(), buffer.size());
+        if (received == -2) continue;  // EINTR
+        if (received <= 0) break;
+
+        std::vector<std::string> payloads;
+        try {
+            decoder.feed(
+                std::string_view(buffer.data(),
+                                 static_cast<std::size_t>(received)),
+                payloads);
+        } catch (const net::FrameError& error) {
+            sendProtocolError(protocol::ErrorCode::BadRequest,
+                              std::string("framing error: ") + error.what());
+            break;
+        }
+
+        bool rateLimited = false;
+        for (std::string& payload : payloads) {
+            if (!running_) break;
+
+            const auto now = std::chrono::steady_clock::now();
+            if (now - windowStart >= std::chrono::seconds(1)) {
+                windowStart = now;
+                windowCount = 0;
+            }
+            if (++windowCount > kMaxMessagesPerSecond) {
+                sendProtocolError(protocol::ErrorCode::RateLimited,
+                                  "too many messages");
+                rateLimited = true;
+                break;
+            }
+
+            try {
+                const protocol::Envelope envelope =
+                    protocol::parseEnvelope(payload);
+                if (onMessage_) onMessage_(envelope);
+            } catch (const protocol::ProtocolError& error) {
+                sendProtocolError(error.code(), error.what());
+            } catch (const std::exception& error) {
+                sendProtocolError(protocol::ErrorCode::Internal,
+                                  error.what());
+            }
+        }
+        if (rateLimited) break;
+    }
+
+    stop();
+    finishThread();
+}
+
+void Connection::writeLoop() {
+    for (;;) {
+        std::string frame;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock, [this] {
+                return !running_ || !outbound_.empty();
+            });
+            if (!running_) break;
+            frame = std::move(outbound_.front());
+            outbound_.pop_front();
+        }
+
+        if (!socket_.sendAll(frame)) {
+            stop();
+            break;
+        }
+    }
+    finishThread();
+}
+
+} // namespace holdem::server
