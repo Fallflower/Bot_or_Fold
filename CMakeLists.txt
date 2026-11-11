@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 project(Holdem VERSION 0.1.0 LANGUAGES C CXX)
 
+find_package(Threads REQUIRED)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -62,11 +64,45 @@ target_include_directories(holdem_core PUBLIC
 # add_compile_options, so EUI-NEO's vendored build is left alone.
 if(MSVC)
     set(HOLDEM_CXX_FLAGS /W4 /utf-8)
+    set(HOLDEM_TEST_FLAGS /UNDEBUG)
 else()
     set(HOLDEM_CXX_FLAGS -Wall -Wextra)
+    # Release builds define NDEBUG, which would compile every assert() away and
+    # turn the tests into no-ops. Keep assertions active for test targets.
+    set(HOLDEM_TEST_FLAGS -UNDEBUG)
 endif()
 
 target_compile_options(holdem_core PRIVATE ${HOLDEM_CXX_FLAGS})
+target_link_libraries(holdem_core PUBLIC Threads::Threads)
+
+# ============================================================================
+# Protocol and transport libraries (server/client shared, no GUI dependency)
+# ============================================================================
+
+add_library(holdem_protocol STATIC
+    src/protocol/messages.cpp
+)
+target_include_directories(holdem_protocol PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+# nlohmann/json is vendored under external/json; mark it SYSTEM so its
+# warnings never leak into project builds.
+target_include_directories(holdem_protocol SYSTEM PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/external/json
+)
+target_link_libraries(holdem_protocol PUBLIC holdem_core)
+target_compile_options(holdem_protocol PRIVATE ${HOLDEM_CXX_FLAGS})
+
+add_library(holdem_net STATIC
+    src/net/frame.cpp
+    src/net/memory_transport.cpp
+    src/net/framed_transport.cpp
+)
+target_include_directories(holdem_net PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(holdem_net PUBLIC Threads::Threads)
+target_compile_options(holdem_net PRIVATE ${HOLDEM_CXX_FLAGS})
 
 # ============================================================================
 # CLI application
@@ -259,6 +295,45 @@ if(BUILD_TESTING)
     target_link_libraries(resource_root_test PRIVATE holdem_core)
     target_compile_options(resource_root_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME resource_root COMMAND resource_root_test)
+
+    add_executable(protocol_codec_test tests/protocol_codec_test.cpp)
+    target_link_libraries(protocol_codec_test PRIVATE holdem_protocol)
+    target_compile_options(protocol_codec_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME protocol_codec COMMAND protocol_codec_test)
+
+    add_executable(frame_codec_test tests/frame_codec_test.cpp)
+    target_link_libraries(frame_codec_test PRIVATE holdem_net)
+    target_compile_options(frame_codec_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME frame_codec COMMAND frame_codec_test)
+
+    add_executable(memory_transport_test tests/memory_transport_test.cpp)
+    target_link_libraries(memory_transport_test PRIVATE holdem_net)
+    target_compile_options(memory_transport_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME memory_transport COMMAND memory_transport_test)
+
+    add_executable(protocol_transport_test tests/protocol_transport_test.cpp)
+    target_link_libraries(protocol_transport_test PRIVATE
+        holdem_protocol holdem_net)
+    target_compile_options(protocol_transport_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME protocol_transport COMMAND protocol_transport_test)
+
+    set(HOLDEM_TEST_TARGETS
+        game_api_test
+        game_controller_test
+        handType_evaluate_test
+        pot_calculator_test
+        snapshot_redaction_test
+        seed_determinism_test
+        multi_mode_test
+        resource_root_test
+        protocol_codec_test
+        frame_codec_test
+        memory_transport_test
+        protocol_transport_test
+    )
+    foreach(holdem_test_target IN LISTS HOLDEM_TEST_TARGETS)
+        target_compile_options(${holdem_test_target} PRIVATE ${HOLDEM_TEST_FLAGS})
+    endforeach()
 endif()
 
 # ============================================================================
