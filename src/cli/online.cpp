@@ -4,17 +4,16 @@
 #include "card.h"
 #include "cliMenu.h"
 #include "holdem/client/remote_session.h"
+#include "tableText.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cctype>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
-#include <deque>
+#include <iomanip>
 #include <iostream>
-#include <memory>
-#include <mutex>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -22,11 +21,20 @@
 #include <utility>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <poll.h>
+#include <unistd.h>
+#endif
+
 namespace holdem::cli {
 
 namespace {
 
 using namespace std::chrono_literals;
+
+constexpr int kMenuRefresh = -2;
+constexpr int kMenuQuit = -3;
+constexpr int kMenuSent = -4;
 
 struct OnlineOptions {
     std::string host;
@@ -51,9 +59,7 @@ void printUsage(const char* program) {
         << "  --bots                       Fill empty seats with bots\n"
         << "  --no-color                   Disable ANSI card colors\n"
         << "  --plain                      Disable screen clearing\n"
-        << "  --help                       Show this message\n"
-        << "\nCommands: create/join/sit/stand/ready/unready/start/next,\n"
-        << "          f/fold, c/call, r/raise AMOUNT, a/all-in, status, quit\n";
+        << "  --help                       Show this message\n";
 }
 
 bool parseInt(const std::string& text, int minimum, int maximum,
@@ -176,13 +182,6 @@ bool parseOnlineOptions(int argc, char** argv, OnlineOptions& options,
     return true;
 }
 
-std::string lower(std::string text) {
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return text;
-}
-
 std::string phaseName(client::SessionPhase phase) {
     switch (phase) {
     case client::SessionPhase::Disconnected: return "disconnected";
@@ -209,50 +208,22 @@ std::string modeName(GameMode mode) {
     return mode == GameMode::ShortDeck ? "short_deck" : "standard";
 }
 
-std::string handRankName(HANDRANK rank) {
-    switch (rank) {
-    case HIGH_CARD: return "High Card";
-    case ONE_PAIR: return "One Pair";
-    case TWO_PAIR: return "Two Pair";
-    case THREE_OF_A_KIND: return "Three of a Kind";
-    case STRAIGHT: return "Straight";
-    case FLUSH: return "Flush";
-    case FULL_HOUSE: return "Full House";
-    case FOUR_OF_A_KIND: return "Four of a Kind";
-    case STRAIGHT_FLUSH: return "Straight Flush";
+std::string stripAnsi(const std::string& text) {
+    std::string result;
+    result.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\x1b' && i + 1 < text.size()
+            && text[i + 1] == '[') {
+            i += 2;
+            while (i < text.size()
+                   && !(text[i] >= '@' && text[i] <= '~')) {
+                ++i;
+            }
+            continue;
+        }
+        result.push_back(text[i]);
     }
-    return "Unknown";
-}
-
-std::string cardText(const CardSnapshot& card, bool color) {
-    if (!card.visible || card.rank < 0 || card.suit < 0) {
-        return "[ ??]";
-    }
-    Card<CARDNUM> value(static_cast<CARDNUM>(card.rank),
-                        static_cast<SUIT>(card.suit));
-    value.show = true;
-    if (color) return value.toColorString();
-    std::string rank = num2str(static_cast<CARDNUM>(card.rank));
-    if (rank == "T") rank = "10";
-    return "[" + rank + suit2str(static_cast<SUIT>(card.suit)) + "]";
-}
-
-std::string cardsText(const std::vector<CardSnapshot>& cards, bool color) {
-    std::string text;
-    for (std::size_t i = 0; i < cards.size(); ++i) {
-        if (i > 0) text += ' ';
-        text += cardText(cards[i], color);
-    }
-    return text;
-}
-
-std::string lastActionText(const PlayerSnapshot& player) {
-    if (!player.hasLastAction) return "";
-    std::string text = action2str(player.lastAction.act);
-    if (player.lastAction.act == RAISE) {
-        text += " " + std::to_string(player.lastAction.betAmount);
-    }
-    return text;
+    return result;
 }
 
 const PlayerSnapshot* playerAt(const protocol::TableView& view,
@@ -267,36 +238,39 @@ const PlayerSnapshot* playerAt(const protocol::TableView& view,
 void renderRoom(const client::RemoteView& view) {
     if (!view.room.has_value()) return;
     const protocol::RoomState& room = *view.room;
-    std::cout << "Room " << room.roomCode
-              << "  phase=" << roomPhaseName(room.phase)
-              << "  owner=" << room.ownerId
-              << "  mode=" << modeName(room.config.mode)
-              << "  seats=" << room.config.maxSeats
-              << "  chips=" << room.config.startingChips << '\n';
+    const auto ownerSeat = std::find_if(
+        room.seats.begin(), room.seats.end(),
+        [&](const protocol::RoomSeat& seat) {
+            return seat.playerId == room.ownerId;
+        });
+    const std::string ownerName =
+        ownerSeat != room.seats.end() ? ownerSeat->name
+                                      : "#" + std::to_string(room.ownerId);
 
-    int ownSeat = -1;
+    std::cout << "================================================================\n";
+    std::cout << "  Room:   " << room.roomCode
+              << "    Phase: " << roomPhaseName(room.phase) << "\n";
+    std::cout << "  Owner:  " << ownerName
+              << "    Mode: " << modeName(room.config.mode)
+              << "    Seats: " << room.config.maxSeats
+              << "    Chips: " << room.config.startingChips << "\n";
+    std::cout << "----------------------------------------------------------------\n";
+    std::cout << "  Seat  Player               Ready  Conn  Bot\n";
     std::vector<bool> occupied(static_cast<std::size_t>(room.config.maxSeats),
                                false);
-    std::cout << "Seat  Player               Ready  Connected  Bot  You\n";
     for (const protocol::RoomSeat& seat : room.seats) {
         if (seat.seat >= 0 && seat.seat < room.config.maxSeats) {
             occupied[static_cast<std::size_t>(seat.seat)] = true;
         }
-        if (seat.playerId == view.playerId) ownSeat = seat.seat;
-        std::ostringstream line;
-        line << "  " << seat.seat << "   ";
-        line << seat.name;
-        std::cout << line.str();
-        for (int pad = static_cast<int>(line.str().size()); pad < 23; ++pad) {
-            std::cout << ' ';
-        }
-        std::cout << (seat.ready ? "yes  " : "no   ")
-                  << "  " << (seat.connected ? "yes      " : "no       ")
-                  << (seat.isBot ? "yes  " : "no   ")
-                  << (seat.playerId == view.playerId ? " *" : "  ")
+        std::cout << "  " << std::right << std::setw(4) << seat.seat << "  "
+                  << std::left << std::setw(21) << seat.name
+                  << (seat.ready ? "yes   " : "no    ")
+                  << (seat.connected ? "yes   " : "no    ")
+                  << (seat.isBot ? "bot" : "-  ")
+                  << (seat.playerId == view.playerId ? "  *You" : "")
                   << '\n';
     }
-    std::cout << "Empty seats:";
+    std::cout << "  Empty seats:";
     bool anyEmpty = false;
     for (int i = 0; i < room.config.maxSeats; ++i) {
         if (!occupied[static_cast<std::size_t>(i)]) {
@@ -305,85 +279,17 @@ void renderRoom(const client::RemoteView& view) {
         }
     }
     if (!anyEmpty) std::cout << " none";
-    std::cout << '\n';
-    if (ownSeat >= 0) {
-        std::cout << "Your seat: " << ownSeat << '\n';
+    const auto own = std::find_if(
+        room.seats.begin(), room.seats.end(),
+        [&](const protocol::RoomSeat& seat) {
+            return seat.playerId == view.playerId;
+        });
+    if (own != room.seats.end()) {
+        std::cout << "    Your seat: " << own->seat;
     } else {
-        std::cout << "You are not seated. Use: sit N\n";
+        std::cout << "    You are not seated";
     }
-}
-
-void renderTable(const client::RemoteView& view, bool color) {
-    if (!view.table.has_value()) return;
-    const protocol::TableView& tableView = *view.table;
-    const TableSnapshot& table = tableView.table;
-    std::cout << "Hand #" << tableView.meta.handId
-              << "  " << table.state
-              << "  pot=" << table.pot
-              << "  turnSeq=" << tableView.meta.turnSeq << '\n';
-    std::cout << "Board: " << cardsText(table.publicCards, color) << '\n';
-    std::cout << "Idx  Player               Pos    Chips  Committed  Status\n";
-    for (const PlayerSnapshot& player : table.players) {
-        std::ostringstream line;
-        line << (player.active ? " *" : "  ");
-        line << player.index;
-        std::cout << line.str();
-        for (int pad = static_cast<int>(line.str().size()); pad < 5; ++pad) {
-            std::cout << ' ';
-        }
-        std::ostringstream name;
-        name << player.name;
-        std::cout << name.str();
-        for (int pad = static_cast<int>(name.str().size()); pad < 21; ++pad) {
-            std::cout << ' ';
-        }
-        std::cout << player.position << ' ' << player.chips << "  "
-                  << player.committed << "  ";
-        if (player.folded) std::cout << "folded";
-        else if (player.allIn) std::cout << "all-in";
-        std::cout << "  " << cardsText(player.cards, color);
-        const std::string action = lastActionText(player);
-        if (!action.empty()) std::cout << "  " << action;
-        if (player.handType.has_value()) {
-            std::cout << "  " << handRankName(player.handType->rank);
-        }
-        std::cout << '\n';
-    }
-
-    if (table.roundEnded) {
-        std::cout << "Hand ended.\n";
-        return;
-    }
-    if (table.awaitingHumanAction) {
-        const DecisionRequest& decision = table.decision;
-        std::cout << "Your turn:";
-        bool canFold = false;
-        bool canCall = false;
-        bool canRaise = false;
-        for (ACTION action : decision.legalActions) {
-            if (action == FOLD) canFold = true;
-            if (action == CALL) canCall = true;
-            if (action == RAISE) canRaise = true;
-        }
-        if (canFold) std::cout << " (f)old";
-        if (canCall) {
-            std::cout << (decision.chipsToCall == 0 ? " (c)heck"
-                                                    : " (c)all");
-        }
-        if (canRaise) std::cout << " (r)aise AMOUNT (a)ll-in";
-        std::cout << '\n';
-        std::cout << "to call=" << decision.chipsToCall
-                  << "  min raise=" << decision.minRaise
-                  << "  max=" << decision.maxRaise
-                  << "  deadline=" << tableView.meta.actionDeadlineMs
-                  << "ms\n";
-    } else {
-        const PlayerSnapshot* active =
-            playerAt(tableView, table.activePlayerIndex);
-        std::cout << "Waiting for "
-                  << (active != nullptr ? active->name : "next action")
-                  << "...\n";
-    }
+    std::cout << "\n================================================================\n";
 }
 
 void renderHandResult(const client::RemoteView& view,
@@ -392,63 +298,39 @@ void renderHandResult(const client::RemoteView& view,
     if (plain && view.handResult->handId == lastPrintedHand) return;
     lastPrintedHand = view.handResult->handId;
     const RoundResult& result = view.handResult->result;
-    std::cout << "Result hand #" << view.handResult->handId << ':';
-    if (result.pots.empty()) {
-        std::cout << " no pots";
-    }
+
+    std::cout << "----------------------------------------------------------------\n";
+    std::cout << "  Result hand #" << view.handResult->handId << ':';
+    if (result.pots.empty()) std::cout << " no pots";
     for (std::size_t pi = 0; pi < result.pots.size(); ++pi) {
         const PotResult& pot = result.pots[pi];
-        std::cout << "\n  " << (pi == 0 ? "Main" : "Side")
+        std::cout << "\n    " << (pi == 0 ? "Main" : "Side")
                   << " pot " << pot.amount << ':';
         for (const PlayerAward& award : pot.awards) {
             const PlayerSnapshot* player =
-                view.table.has_value() ? playerAt(*view.table, award.playerIndex)
-                                       : nullptr;
+                view.table.has_value()
+                ? playerAt(*view.table, award.playerIndex)
+                : nullptr;
             std::cout << ' '
-                      << (player != nullptr ? player->name
-                                            : "seat " + std::to_string(award.playerIndex))
+                      << (player != nullptr
+                              ? player->name
+                              : "seat " + std::to_string(award.playerIndex))
                       << " +" << award.amount;
         }
     }
     for (const PlayerAward& refund : result.refunds) {
         const PlayerSnapshot* player =
-            view.table.has_value() ? playerAt(*view.table, refund.playerIndex)
-                                   : nullptr;
-        std::cout << "\n  refund "
-                  << (player != nullptr ? player->name
-                                        : "seat " + std::to_string(refund.playerIndex))
+            view.table.has_value()
+            ? playerAt(*view.table, refund.playerIndex)
+            : nullptr;
+        std::cout << "\n    refund "
+                  << (player != nullptr
+                          ? player->name
+                          : "seat " + std::to_string(refund.playerIndex))
                   << " +" << refund.amount;
     }
-    if (result.humanToppedUp) std::cout << "\n  you were re-bought";
+    if (result.humanToppedUp) std::cout << "\n    you were re-bought";
     std::cout << '\n';
-}
-
-void renderCommands(const client::RemoteView& view) {
-    if (view.table.has_value() && view.table->table.awaitingHumanAction) {
-        std::cout << "Commands: f/fold  c/call/check  r/raise AMOUNT  "
-                     "a/all-in  status  quit\n";
-        return;
-    }
-    if (view.table.has_value() && !view.table->table.roundEnded) {
-        std::cout << "Commands: status  quit\n";
-        return;
-    }
-    if (!view.room.has_value()) {
-        std::cout << "Commands: create [seats] [standard|short] [chips] [bots]  "
-                     "join CODE  status  quit\n";
-        return;
-    }
-    if (view.room->phase == protocol::RoomPhase::Settled) {
-        std::cout << "Commands: sit N  stand  ready  unready  next  "
-                     "create [seats] [standard|short] [chips] [bots]  "
-                     "join CODE  status  quit\n";
-    } else if (view.room->phase == protocol::RoomPhase::Waiting) {
-        std::cout << "Commands: sit N  stand  ready  unready  start  "
-                     "create [seats] [standard|short] [chips] [bots]  "
-                     "join CODE  status  quit\n";
-    } else {
-        std::cout << "Commands: status  quit\n";
-    }
 }
 
 void render(const client::RemoteView& view, bool color, bool plain,
@@ -465,260 +347,413 @@ void render(const client::RemoteView& view, bool color, bool plain,
                   << "] " << view.lastError->message << '\n';
     }
     if (view.room.has_value()) renderRoom(view);
-    if (view.table.has_value()) renderTable(view, color);
+    if (view.table.has_value()) {
+        std::ostringstream table;
+        holdem::printTableSnapshot(table, view.table->table);
+        std::cout << (color ? table.str() : stripAnsi(table.str()));
+        if (view.table->table.awaitingHumanAction) {
+            const DecisionRequest& decision =
+                view.table->table.decision;
+            std::cout << "Turn: to call=" << decision.chipsToCall
+                      << "  min raise=" << decision.minRaise
+                      << "  max=" << decision.maxRaise
+                      << "  deadline="
+                      << view.table->meta.actionDeadlineMs << "ms\n";
+        }
+    }
     renderHandResult(view, lastPrintedHand, plain);
-    renderCommands(view);
-    std::cout << "> " << std::flush;
 }
 
-bool submitIfLegal(const client::RemoteView& view, ACTION action,
-                   int amount) {
-    if (!view.table.has_value() || !view.table->table.awaitingHumanAction) {
-        return false;
+void waitForTableUpdate(client::RemoteSession& session,
+                        std::uint64_t handId, std::uint64_t tableSeq) {
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (std::chrono::steady_clock::now() < deadline) {
+        const client::RemoteView view = session.snapshot();
+        if (view.phase == client::SessionPhase::Disconnected
+            || view.lastError.has_value() || !view.table.has_value()
+            || view.table->meta.handId != handId
+            || view.table->meta.tableSeq != tableSeq
+            || !view.table->table.awaitingHumanAction) {
+            return;
+        }
+        session.waitForChange(100ms);
     }
-    const DecisionRequest& decision = view.table->table.decision;
-    if (std::find(decision.legalActions.begin(), decision.legalActions.end(),
-                  action)
-        == decision.legalActions.end()) {
-        return false;
-    }
-    if (action == RAISE
-        && (amount < decision.minRaise || amount > decision.maxRaise)) {
-        return false;
-    }
-    return true;
 }
 
-void printActionRejected(const char* message) {
-    std::cout << message << '\n';
-}
-
-bool handleCommand(client::RemoteSession& session,
-                   const client::RemoteView& view, const std::string& raw) {
-    std::string line = raw;
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    std::istringstream stream(line);
-    std::string command;
-    stream >> command;
-    command = lower(command);
-    if (command.empty()) return true;
-
-    if (command == "quit" || command == "q" || command == "exit") {
-        return false;
-    }
-    if (command == "status") return true;
-    if (command == "help" || command == "?") {
-        renderCommands(view);
-        return true;
-    }
-
-    const bool inHand = view.table.has_value()
-        && !view.table->table.roundEnded;
-    const bool awaiting = view.table.has_value()
-        && view.table->table.awaitingHumanAction;
-
-    if (command == "f" || command == "fold" || command == "c"
-        || command == "call" || command == "check" || command == "r"
-        || command == "raise" || command == "a" || command == "allin"
-        || command == "all-in") {
-        if (!awaiting) {
-            printActionRejected("It is not your turn.");
-            return true;
-        }
-        ACTION action = CALL;
-        int amount = 0;
-        if (command == "f" || command == "fold") {
-            action = FOLD;
-        } else if (command == "c" || command == "call"
-                   || command == "check") {
-            action = CALL;
-        } else if (command == "a" || command == "allin"
-                   || command == "all-in") {
-            action = RAISE;
-            amount = view.table->table.decision.maxRaise;
-            if (amount <= 0) {
-                printActionRejected("There is no raise amount available.");
-                return true;
-            }
-        } else {
-            std::string amountText;
-            if (!(stream >> amountText)) {
-                printActionRejected("Usage: r/raise AMOUNT");
-                return true;
-            }
-            action = RAISE;
-            if (!parseInt(amountText, 1, 2000000000, amount)) {
-                printActionRejected("Invalid raise amount.");
-                return true;
-            }
-        }
-        if (!submitIfLegal(view, action, amount)) {
-            printActionRejected("That action is not legal right now.");
-            return true;
-        }
-        if (!session.submitHumanAction({action, amount})) {
-            printActionRejected("Failed to send the action.");
-        }
-        return true;
-    }
-
-    if (inHand) {
-        printActionRejected("A hand is in progress; only actions/status/quit "
-                            "are available.");
-        return true;
-    }
-
-    if (command == "create") {
-        protocol::RoomConfig config;
-        config.mode = GameMode::Standard;
-        config.maxSeats = 2;
-        config.startingChips = 200;
-        config.fillWithBots = false;
-        std::string token;
-        if (stream >> token) {
-            if (!parseInt(token, 2, 9, config.maxSeats)) {
-                printActionRejected("Usage: create [seats] [standard|short] [chips] [bots]");
-                return true;
-            }
-        }
-        if (stream >> token) {
-            const std::string mode = lower(token);
-            if (mode == "standard") {
-                config.mode = GameMode::Standard;
-            } else if (mode == "short" || mode == "short_deck"
-                       || mode == "shortdeck") {
-                config.mode = GameMode::ShortDeck;
-            } else if (mode == "bots") {
-                config.fillWithBots = true;
-            } else if (!parseInt(token, 2, 2000000000,
-                                 config.startingChips)) {
-                printActionRejected("Usage: create [seats] [standard|short] [chips] [bots]");
-                return true;
-            }
-        }
-        while (stream >> token) {
-            if (lower(token) == "bots") {
-                config.fillWithBots = true;
-            } else if (!parseInt(token, 2, 2000000000,
-                                 config.startingChips)) {
-                printActionRejected("Usage: create [seats] [standard|short] [chips] [bots]");
-                return true;
-            }
-        }
-        if (!session.createRoom(config)) {
-            printActionRejected("Failed to send create_room.");
-        }
-        return true;
-    }
-
-    if (command == "join") {
-        std::string code;
-        if (!(stream >> code)) {
-            printActionRejected("Usage: join CODE");
-            return true;
-        }
-        if (!session.joinRoom(code)) {
-            printActionRejected("Failed to send join_room.");
-        }
-        return true;
-    }
-
-    if (!view.room.has_value()) {
-        printActionRejected("Join or create a room first.");
-        return true;
-    }
-
-    if (command == "sit") {
-        int seat = 0;
-        std::string token;
-        if (!(stream >> token) || !parseInt(token, 0, 8, seat)) {
-            printActionRejected("Usage: sit N");
-            return true;
-        }
-        if (!session.sit(seat)) {
-            printActionRejected("Failed to send sit.");
-        }
-        return true;
-    }
-    if (command == "stand") {
-        if (!session.stand()) printActionRejected("Failed to send stand.");
-        return true;
-    }
-    if (command == "ready") {
-        if (!session.setReady(true)) {
-            printActionRejected("Failed to send ready.");
-        }
-        return true;
-    }
-    if (command == "unready") {
-        if (!session.setReady(false)) {
-            printActionRejected("Failed to send unready.");
-        }
-        return true;
-    }
-    if (command == "start") {
-        if (!session.startGame()) {
-            printActionRejected("Failed to send start_game.");
-        }
-        return true;
-    }
-    if (command == "next") {
-        if (!session.nextHand()) {
-            printActionRejected("Failed to send next_hand.");
-        }
-        return true;
-    }
-
-    std::cout << "Unknown command. Type help for a list.\n";
-    return true;
-}
-
-class LineReader {
+// 菜单等待期间关闭 canonical/echo，使单键无需回车即可被 poll 看到。
+class RawTerminal {
 public:
-    LineReader() : shared_(std::make_shared<Shared>()) {
-        auto shared = shared_;
-        std::thread([shared] {
-            std::string line;
-            while (std::getline(std::cin, line)) {
-                {
-                    std::lock_guard<std::mutex> lock(shared->mutex);
-                    shared->lines.push_back(std::move(line));
-                }
-                shared->cv.notify_all();
+    RawTerminal() {
+#if !defined(_WIN32)
+        if (tcgetattr(STDIN_FILENO, &saved_) == 0) {
+            termios raw = saved_;
+            raw.c_lflag &= ~(ICANON | ECHO | ISIG);
+            raw.c_cc[VMIN] = 1;
+            raw.c_cc[VTIME] = 0;
+            if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0) {
+                active_ = true;
             }
-            {
-                std::lock_guard<std::mutex> lock(shared->mutex);
-                shared->eof = true;
-            }
-            shared->cv.notify_all();
-        }).detach();
-    }
-
-    std::optional<std::string> pop(std::chrono::milliseconds timeout) {
-        std::unique_lock<std::mutex> lock(shared_->mutex);
-        if (shared_->lines.empty() && !shared_->eof) {
-            shared_->cv.wait_for(lock, timeout);
         }
-        if (shared_->lines.empty()) return std::nullopt;
-        std::string line = std::move(shared_->lines.front());
-        shared_->lines.pop_front();
-        return line;
+#endif
     }
 
-    bool eof() const {
-        std::lock_guard<std::mutex> lock(shared_->mutex);
-        return shared_->eof && shared_->lines.empty();
+    ~RawTerminal() {
+#if !defined(_WIN32)
+        if (active_) {
+            tcsetattr(STDIN_FILENO, TCSANOW, &saved_);
+        }
+#endif
     }
+
+    RawTerminal(const RawTerminal&) = delete;
+    RawTerminal& operator=(const RawTerminal&) = delete;
 
 private:
-    struct Shared {
-        std::mutex mutex;
-        std::condition_variable cv;
-        std::deque<std::string> lines;
-        bool eof = false;
-    };
-    std::shared_ptr<Shared> shared_;
+#if !defined(_WIN32)
+    termios saved_{};
+    bool active_ = false;
+#endif
 };
+
+bool keyAvailable() {
+#if defined(_WIN32)
+    return _kbhit() != 0;
+#else
+    pollfd descriptor{STDIN_FILENO, POLLIN, 0};
+    return ::poll(&descriptor, 1, 0) > 0;
+#endif
+}
+
+int readKey() {
+#if defined(_WIN32)
+    return _getch();
+#else
+    unsigned char key = 0;
+    const ssize_t received = ::read(STDIN_FILENO, &key, 1);
+    return received == 1 ? static_cast<int>(key) : -1;
+#endif
+}
+
+struct MenuEntry {
+    char key = 0;
+    std::string label;
+};
+
+void printMenuEntries(const std::vector<MenuEntry>& entries,
+                      bool includePrompt) {
+    std::cout << "==========================\n";
+    for (const MenuEntry& entry : entries) {
+        std::cout << "=== " << std::left << std::setw(16) << entry.label
+                  << "[" << entry.key << "] ===\n";
+    }
+    std::cout << "=== QUIT         [q] ===\n";
+    std::cout << "==========================\n";
+    if (includePrompt) {
+        std::cout << "Please Choose [";
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (i > 0) std::cout << ' ';
+            std::cout << entries[i].key;
+        }
+        std::cout << " q/Esc]: " << std::flush;
+    }
+}
+
+int waitMenu(const std::vector<MenuEntry>& entries,
+             client::RemoteSession& session) {
+    printMenuEntries(entries, true);
+    RawTerminal raw;
+    for (;;) {
+        if (keyAvailable()) {
+            int key = readKey();
+            if (key < 0 || key == 3 || key == 27) {
+                std::cout << '\n';
+                return kMenuQuit;
+            }
+            const int lowered = std::tolower(key);
+            if (lowered == 'q') {
+                std::cout << '\n';
+                return kMenuQuit;
+            }
+            for (const MenuEntry& entry : entries) {
+                if (lowered == entry.key) {
+                    std::cout << '\n';
+                    return entry.key;
+                }
+            }
+        }
+        if (session.waitForChange(100ms)) return kMenuRefresh;
+    }
+}
+
+bool readLine(const std::string& prompt, std::string& value) {
+    std::cout << prompt << std::flush;
+    if (!std::getline(std::cin, value)) return false;
+    if (!value.empty() && value.back() == '\r') value.pop_back();
+    return true;
+}
+
+int choiceSubmenu(const std::vector<MenuEntry>& entries,
+                  const char* options) {
+    printMenuEntries(entries, false);
+    return Choice("Please Choose: ", options);
+}
+
+void createRoomFlow(client::RemoteSession& session) {
+    std::string line;
+    int seats = 2;
+    if (!readLine("Seats (2-9, default 2): ", line)) return;
+    if (!line.empty() && !parseInt(line, 2, 9, seats)) {
+        std::cout << "Invalid seat count.\n";
+        return;
+    }
+
+    const int modeChoice = choiceSubmenu(
+        {{'1', "Standard"}, {'2', "Short Deck"}}, "12q\x1b");
+    if (modeChoice == 27 || std::tolower(modeChoice) == 'q') return;
+    const GameMode mode = modeChoice == '2' ? GameMode::ShortDeck
+                                            : GameMode::Standard;
+
+    int chips = 200;
+    if (!readLine("Starting chips (default 200): ", line)) return;
+    if (!line.empty() && !parseInt(line, 2, 2000000000, chips)) {
+        std::cout << "Invalid chip amount.\n";
+        return;
+    }
+
+    const int botsChoice = choiceSubmenu(
+        {{'1', "No bots"}, {'2', "Fill with bots"}}, "12q\x1b");
+    if (botsChoice == 27 || std::tolower(botsChoice) == 'q') return;
+
+    protocol::RoomConfig config;
+    config.mode = mode;
+    config.maxSeats = seats;
+    config.startingChips = chips;
+    config.fillWithBots = botsChoice == '2';
+    if (!session.createRoom(config)) {
+        std::cout << "Failed to send create_room.\n";
+    }
+}
+
+void joinRoomFlow(client::RemoteSession& session) {
+    std::string code;
+    if (!readLine("Room code: ", code)) return;
+    if (code.empty()) return;
+    if (!session.joinRoom(code)) {
+        std::cout << "Failed to send join_room.\n";
+    }
+}
+
+void sitFlow(client::RemoteSession& session, const client::RemoteView& view) {
+    const int maxSeats = view.room.has_value()
+        ? view.room->config.maxSeats
+        : 9;
+    std::string line;
+    if (!readLine("Seat (0-" + std::to_string(maxSeats - 1) + "): ", line)) {
+        return;
+    }
+    int seat = 0;
+    if (!parseInt(line, 0, maxSeats - 1, seat)) {
+        std::cout << "Invalid seat.\n";
+        return;
+    }
+    if (!session.sit(seat)) {
+        std::cout << "Failed to send sit.\n";
+    }
+}
+
+int runActionMenu(client::RemoteSession& session,
+                  const client::RemoteView& view) {
+    const TableSnapshot& table = view.table->table;
+    const DecisionRequest& decision = table.decision;
+
+    struct ChoiceItem {
+        char key;
+        std::string label;
+        int action;  // 0 fold, 1 call, 2 raise, 3 all-in
+    };
+    std::vector<ChoiceItem> items;
+    char nextKey = '1';
+    const auto hasAction = [&](ACTION action) {
+        return std::find(decision.legalActions.begin(),
+                         decision.legalActions.end(), action)
+            != decision.legalActions.end();
+    };
+    if (hasAction(FOLD)) {
+        items.push_back({nextKey++, "Fold", 0});
+    }
+    if (hasAction(CALL)) {
+        items.push_back(
+            {nextKey++,
+             decision.chipsToCall == 0
+                 ? "Check"
+                 : "Call " + std::to_string(decision.chipsToCall),
+             1});
+    }
+    if (hasAction(RAISE)) {
+        items.push_back({nextKey++, "Raise", 2});
+        if (decision.maxRaise > 0) {
+            items.push_back(
+                {nextKey++, "All-in " + std::to_string(decision.maxRaise),
+                 3});
+        }
+    }
+
+    std::vector<MenuEntry> menu;
+    std::string options;
+    for (const ChoiceItem& item : items) {
+        menu.push_back({item.key, item.label});
+        options.push_back(item.key);
+    }
+    options += "q";
+    options += '\x1b';
+    printMenuEntries(menu, false);
+
+    int key = Choice("Please Choose: ", options.c_str());
+    if (key == 27 || std::tolower(key) == 'q') return kMenuQuit;
+
+    const ChoiceItem* selected = nullptr;
+    for (const ChoiceItem& item : items) {
+        if (item.key == key) selected = &item;
+    }
+    if (selected == nullptr) return kMenuRefresh;
+
+    ACTION action = CALL;
+    int amount = 0;
+    switch (selected->action) {
+    case 0: action = FOLD; break;
+    case 1: action = CALL; break;
+    case 2: {
+        action = RAISE;
+        std::cout << "Bet Amount (min " << decision.minRaise
+                  << ", max " << decision.maxRaise << "): " << std::flush;
+        if (!(std::cin >> amount)) {
+            std::cin.clear();
+            std::cin.ignore(std::numeric_limits<std::streamsize>::max(),
+                            '\n');
+            std::cout << "Invalid amount.\n";
+            return kMenuRefresh;
+        }
+        std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+        if (amount < decision.minRaise || amount > decision.maxRaise) {
+            std::cout << "Invalid amount.\n";
+            return kMenuRefresh;
+        }
+        break;
+    }
+    case 3:
+        action = RAISE;
+        amount = decision.maxRaise;
+        break;
+    }
+
+    if (!session.submitHumanAction({action, amount})) {
+        std::cout << "Failed to send the action.\n";
+        return kMenuRefresh;
+    }
+    return kMenuSent;
+}
+
+enum class UiAction {
+    Sit,
+    Stand,
+    Ready,
+    Unready,
+    Start,
+    Next,
+    Status,
+    CreateRoom,
+    JoinRoom
+};
+
+struct UiEntry {
+    char key;
+    UiAction action;
+    std::string label;
+};
+
+std::vector<UiEntry> buildMenu(const client::RemoteView& view) {
+    std::vector<UiEntry> entries;
+    char next = '1';
+    if (!view.room.has_value()) {
+        entries.push_back({next++, UiAction::CreateRoom, "Create room"});
+        entries.push_back({next++, UiAction::JoinRoom, "Join room"});
+        entries.push_back({next++, UiAction::Status, "Status"});
+        return entries;
+    }
+
+    const protocol::RoomState& room = *view.room;
+    const auto own = std::find_if(
+        room.seats.begin(), room.seats.end(),
+        [&](const protocol::RoomSeat& seat) {
+            return seat.playerId == view.playerId;
+        });
+    const bool seated = own != room.seats.end();
+    const bool ready = seated && own->ready;
+    const bool waitingPhase =
+        room.phase == protocol::RoomPhase::Waiting
+        || room.phase == protocol::RoomPhase::Settled;
+
+    if (waitingPhase) {
+        if (!seated) {
+            entries.push_back({next++, UiAction::Sit, "Sit down"});
+        } else if (!ready) {
+            entries.push_back({next++, UiAction::Sit, "Change seat"});
+            entries.push_back({next++, UiAction::Stand, "Stand"});
+            entries.push_back({next++, UiAction::Ready, "Ready"});
+        } else {
+            entries.push_back({next++, UiAction::Unready, "Unready"});
+        }
+        if (room.ownerId == view.playerId) {
+            if (room.phase == protocol::RoomPhase::Waiting) {
+                entries.push_back({next++, UiAction::Start, "Start game"});
+            } else if (room.phase == protocol::RoomPhase::Settled) {
+                entries.push_back({next++, UiAction::Next, "Next hand"});
+            }
+        }
+    }
+    entries.push_back({next++, UiAction::Status, "Status"});
+    return entries;
+}
+
+void executeMenuAction(UiAction action, client::RemoteSession& session,
+                       const client::RemoteView& view) {
+    switch (action) {
+    case UiAction::Sit:
+        sitFlow(session, view);
+        break;
+    case UiAction::Stand:
+        if (!session.stand()) std::cout << "Failed to send stand.\n";
+        break;
+    case UiAction::Ready:
+        if (!session.setReady(true)) {
+            std::cout << "Failed to send ready.\n";
+        }
+        break;
+    case UiAction::Unready:
+        if (!session.setReady(false)) {
+            std::cout << "Failed to send unready.\n";
+        }
+        break;
+    case UiAction::Start:
+        if (!session.startGame()) {
+            std::cout << "Failed to send start_game.\n";
+        }
+        break;
+    case UiAction::Next:
+        if (!session.nextHand()) {
+            std::cout << "Failed to send next_hand.\n";
+        }
+        break;
+    case UiAction::Status:
+        break;
+    case UiAction::CreateRoom:
+        createRoomFlow(session);
+        break;
+    case UiAction::JoinRoom:
+        joinRoomFlow(session);
+        break;
+    }
+}
 
 } // namespace
 
@@ -775,34 +810,35 @@ int runOnlineCli(int argc, char** argv) {
         }
     }
 
-    LineReader input;
     std::uint64_t lastPrintedHand = 0;
     std::uint64_t lastGeneration = 0;
     bool firstRender = true;
     bool forceRender = true;
     bool quit = false;
+    bool reconnectNotice = false;
     auto nextReconnect = std::chrono::steady_clock::now();
 
     while (!quit) {
-        if (const auto line = input.pop(100ms)) {
-            quit = !handleCommand(session, session.snapshot(), *line);
-            forceRender = true;
-        } else if (input.eof()) {
-            std::cout << "\ninput closed.\n";
-            break;
-        }
-
         client::RemoteView view = session.snapshot();
-        if (view.phase == client::SessionPhase::Disconnected
-            && view.sessionToken.empty()) {
-            std::cout << "connection closed.\n";
-            break;
-        }
-        if (view.phase == client::SessionPhase::Disconnected
-            && !view.sessionToken.empty()) {
+        if (view.phase == client::SessionPhase::Disconnected) {
+            if (view.sessionToken.empty()) {
+                std::cout << "connection closed.\n";
+                break;
+            }
+            if (!reconnectNotice) {
+                std::cout << "connection lost, reconnecting...\n";
+                reconnectNotice = true;
+                forceRender = true;
+            }
+            if (keyAvailable()) {
+                const int key = readKey();
+                if (key < 0 || key == 27 || std::tolower(key) == 'q') {
+                    quit = true;
+                    break;
+                }
+            }
             const auto now = std::chrono::steady_clock::now();
             if (now >= nextReconnect) {
-                std::cout << "connection lost, reconnecting...\n";
                 std::string reconnectError;
                 if (session.connect(options.host, options.port,
                                     &reconnectError)) {
@@ -813,19 +849,70 @@ int runOnlineCli(int argc, char** argv) {
                 }
                 nextReconnect = now + 2s;
             }
-            std::this_thread::sleep_for(20ms);
+            std::this_thread::sleep_for(50ms);
             continue;
         }
+        reconnectNotice = false;
 
         if (firstRender || forceRender
             || view.generation != lastGeneration) {
             const bool hadError = view.lastError.has_value();
             render(view, options.color, options.plain, lastPrintedHand);
+            if (hadError) session.dismissError();
             lastGeneration = view.generation;
             firstRender = false;
             forceRender = false;
-            if (hadError) session.dismissError();
         }
+
+        if (view.table.has_value()
+            && view.table->table.awaitingHumanAction) {
+            const std::uint64_t handId = view.table->meta.handId;
+            const std::uint64_t tableSeq = view.table->meta.tableSeq;
+            const int result = runActionMenu(session, view);
+            if (result == kMenuQuit) {
+                quit = true;
+            } else if (result == kMenuSent) {
+                // 等待服务端确认/新视图，避免旧视图再次弹出行动菜单。
+                waitForTableUpdate(session, handId, tableSeq);
+            }
+            forceRender = true;
+            continue;
+        }
+
+        if (view.table.has_value()
+            && !view.table->table.roundEnded) {
+            const int key = waitMenu({{'1', "Status"}}, session);
+            if (key == kMenuQuit) quit = true;
+            forceRender = true;
+            continue;
+        }
+
+        const std::vector<UiEntry> entries = buildMenu(view);
+        std::vector<MenuEntry> menu;
+        menu.reserve(entries.size());
+        for (const UiEntry& entry : entries) {
+            menu.push_back({entry.key, entry.label});
+        }
+        const int key = waitMenu(menu, session);
+        if (key == kMenuQuit) {
+            quit = true;
+            continue;
+        }
+        if (key == kMenuRefresh) {
+            forceRender = true;
+            continue;
+        }
+        for (const UiEntry& entry : entries) {
+            if (entry.key == key) {
+                executeMenuAction(entry.action, session, view);
+                if (entry.action != UiAction::Status) {
+                    // 给服务端一个更新窗口，避免下一次菜单仍基于旧状态。
+                    session.waitForChange(500ms);
+                }
+                break;
+            }
+        }
+        forceRender = true;
     }
 
     session.close();

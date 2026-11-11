@@ -1,6 +1,7 @@
 #include "game.h"
 #include "assistant.h"
 #include "pot_calculator.h"
+#include "tableText.h"
 #include <algorithm>
 #include <climits>
 #include <thread>
@@ -446,63 +447,8 @@ void Game<NumT>::show(std::ostream& out) const {
 
 template<typename NumT>
 void Game<NumT>::showPlayerView(std::ostream& out) const {
-    out << "================================================================\n";
-    out << "  Public: \n";
-    printCards(out, deck_.getPubCards(), "\t    ");
-    out << "   State:  " << stateStr[stateCode] << "\n";
-    out << "     Pot:  " << getPot() << "\n";
-    if (stateCode >= 3 || isEnd()) {
-        auto sidePots = calculateSidePots();
-        if (sidePots.size() > 1) {
-            for (size_t pi = 0; pi < sidePots.size(); pi++) {
-                out << "     ";
-                if (pi == 0) out << "Main";
-                else out << "Side#" << pi;
-                out << ": " << sidePots[pi].amount << " chips [";
-                for (size_t j = 0; j < sidePots[pi].eligiblePlayers.size(); j++) {
-                    if (j > 0) out << ",";
-                    out << sidePots[pi].eligiblePlayers[j];
-                }
-                out << "]\n";
-            }
-        }
-    }
-    out << "----------------------------------------------------------------\n";
-
-    for (int i = 0; i < playerNum; i++) {
-        // active标记
-        out << (i == active ? " *" : "  ");
-        //玩家名：固定宽度
-        out << std::left << std::setw(4) << players[i]->getName();
-        out << " (" << pos[i] << ")";
-        // 后手筹码
-        out << std::right << std::setw(5) << players[i]->getChips() << " :\t";
-        // 手牌
-        for (int j = 0; j < 2; j++)
-            out << hands[i][j] << ' ';
-        // 筹码
-        out << std::right << std::setw(5) << getPlayerCommited(i) << "\t";
-
-        // 动作
-        const actInfo aif = players[i]->getLastAction();
-        if (aif.id > -1 && aif.stateCode == stateCode)
-            out << aif;
-        else if (ftag[i])
-            out << std::left << std::setw(14) << "(fold)  .";
-        else
-            out << std::left << std::setw(14) << "......  .";
-        out << "\n";
-    }
-
-    out << "================================================================" << std::endl;
-    if (localViewSeat_ < 0) {
-        out << "Spectator view." << std::endl;
-    } else if (active != localViewSeat_) {  // 非本地玩家行动时，显示思考提示
-        out << players[active]->getName() << " is thinking..." << std::endl;
-    } else {
-        out << "Your handType is: "
-            << HandType<NumT>::evaluate(getHands(localViewSeat_)) << std::endl;
-    }
+    // 单机 CLI 与在线 CLI 共用同一套按座位脱敏的文本排版。
+    holdem::printTableSnapshot(out, snapshotForSeat(localViewSeat_));
 }
 
 template<typename NumT>

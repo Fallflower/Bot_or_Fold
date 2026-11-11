@@ -39,6 +39,7 @@ set(HOLDEM_CORE_SOURCES
     src/game.cpp
     src/gameController.cpp
     src/position.cpp
+    src/tableText.cpp
 )
 
 add_library(holdem_core STATIC ${HOLDEM_CORE_SOURCES})
@@ -390,6 +391,11 @@ if(BUILD_TESTING)
     target_compile_options(remote_session_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME remote_session COMMAND remote_session_test)
 
+    add_executable(table_text_test tests/table_text_test.cpp)
+    target_link_libraries(table_text_test PRIVATE holdem_core)
+    target_compile_options(table_text_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME table_text COMMAND table_text_test)
+
     add_executable(tcp_remote_session_test
         tests/tcp_remote_session_test.cpp)
     target_link_libraries(tcp_remote_session_test PRIVATE
@@ -416,6 +422,7 @@ if(BUILD_TESTING)
         lobby_test
         server_integration_test
         remote_session_test
+        table_text_test
         tcp_remote_session_test
     )
     foreach(holdem_test_target IN LISTS HOLDEM_TEST_TARGETS)
