@@ -709,7 +709,9 @@ TableSnapshot Game<NumT>::snapshotForSeat(int viewerSeat) const {
         playerView.lastAction = players[i]->getLastAction();
         playerView.hasLastAction = playerView.lastAction.id >= 0;
 
-        const bool revealCards = (!isEnd() && viewerSeat >= 0 && i == viewerSeat)
+        // 自己的底牌始终可见；即使已弃牌，结束阶段也应能看到自己的牌。
+        // 其他玩家仅在摊牌且未弃牌时公开。
+        const bool revealCards = (viewerSeat >= 0 && i == viewerSeat)
             || (isEnd() && !ftag[i]);
         if (revealCards)
             playerView.handType = HandType<NumT>::evaluate(getHands(i)).displayData();

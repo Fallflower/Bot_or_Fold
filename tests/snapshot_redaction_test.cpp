@@ -129,24 +129,31 @@ int main() {
 
     driveToEnd(game, -1);
 
-    // 摊牌后：未弃牌者的底牌对所有视角可见，弃牌者始终隐藏。
+    // 摊牌后：未弃牌者的底牌对所有视角可见；弃牌者只在自己视角可见。
     for (int viewer = -1; viewer < kPlayerCount; ++viewer) {
         const TableSnapshot view = game.snapshotForSeat(viewer);
         for (std::size_t i = 0; i < view.players.size(); ++i) {
             const PlayerSnapshot& player = view.players[i];
-            assert(player.cards[0].visible == !player.folded);
-            if (!player.folded) {
+            const bool own = viewer >= 0 && static_cast<int>(i) == viewer;
+            if (own) {
+                assert(player.cards[0].visible);
                 assert(player.cards[0].rank >= 0);
                 assert(player.handType.has_value());
             } else {
-                assert(player.cards[0].rank == -1);
-                assert(!player.handType.has_value());
+                assert(player.cards[0].visible == !player.folded);
+                if (!player.folded) {
+                    assert(player.cards[0].rank >= 0);
+                    assert(player.handType.has_value());
+                } else {
+                    assert(player.cards[0].rank == -1);
+                    assert(!player.handType.has_value());
+                }
             }
         }
         assert(!view.awaitingHumanAction);
     }
 
-    // 弃牌者即使在自己的视角里，摊牌后也不展示底牌。
+    // 弃牌者仍能看到自己的底牌，但其他视角看不到。
     Game<CARDNUM> foldedGame(rules, threeRemoteSeats(), 2, 0x5EED5678ULL, -1);
     const int foldedSeat = foldedGame.activeSeat();
     assert(foldedSeat >= 0);
@@ -155,8 +162,15 @@ int main() {
 
     const TableSnapshot foldedView = foldedGame.snapshotForSeat(foldedSeat);
     assert(foldedView.players[foldedSeat].folded);
-    assert(!foldedView.players[foldedSeat].cards[0].visible);
-    assert(!foldedView.players[foldedSeat].handType.has_value());
+    assert(foldedView.players[foldedSeat].cards[0].visible);
+    assert(foldedView.players[foldedSeat].handType.has_value());
+
+    for (int viewer = -1; viewer < kPlayerCount; ++viewer) {
+        if (viewer == foldedSeat) continue;
+        const TableSnapshot view = foldedGame.snapshotForSeat(viewer);
+        assert(!view.players[foldedSeat].cards[0].visible);
+        assert(!view.players[foldedSeat].handType.has_value());
+    }
 
     return 0;
 }
