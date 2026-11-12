@@ -1385,6 +1385,160 @@ void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
         }).build();
 }
 
+struct RoomSeatInfo {
+    int seat = 0;
+    bool empty = false;
+    bool owner = false;
+    bool connected = true;
+    bool ready = false;
+    bool bot = false;
+};
+
+void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
+                 bool winner, bool showCards, bool botThinking,
+                 float x, float y, float width, float height,
+                 const RoomSeatInfo* roomSeat = nullptr,
+                 const std::function<void()>& onActivate = {});
+
+void composeLobbyTableStage(eui::Ui& ui,
+                            const holdem::client::RemoteView& view,
+                            const holdem::protocol::RoomState& room,
+                            float x, float y, float width, float height) {
+    const holdem::protocol::RoomSeat* own = ownRoomSeat(view);
+    const bool waitingPhase =
+        room.phase == holdem::protocol::RoomPhase::Waiting
+        || room.phase == holdem::protocol::RoomPhase::Settled;
+
+    ui.stack("lobby.table.stage")
+        .position(x, y).size(width, height)
+        .content([&] {
+            const float tableX = width * table_layout::kTableXRatio;
+            const float tableY = height * table_layout::kTableYRatio;
+            const float tableWidth = width * table_layout::kTableWidthRatio;
+            const float tableHeight = height * table_layout::kTableHeightRatio;
+            ui.rect("lobby.table.shadow")
+                .position(tableX - 10.0f, tableY + 8.0f)
+                .size(tableWidth + 20.0f, tableHeight + 18.0f)
+                .color({0.025f, 0.055f, 0.038f, 1.0f})
+                .radius(tableHeight * 0.5f).build();
+            ui.rect("lobby.table.rail")
+                .position(tableX - 6.0f, tableY - 6.0f)
+                .size(tableWidth + 12.0f, tableHeight + 12.0f)
+                .color(kFeltEdge).radius(tableHeight * 0.5f)
+                .border(6.0f, {0.22f, 0.13f, 0.065f, 1.0f}).build();
+            ui.rect("lobby.table.felt")
+                .position(tableX, tableY).size(tableWidth, tableHeight)
+                .color(kFelt).radius(tableHeight * 0.5f)
+                .border(2.0f, {0.20f, 0.64f, 0.37f, 0.58f}).build();
+
+            textAt(ui, "lobby.table.code", "Room " + room.roomCode,
+                   0.0f, height * 0.42f, width, 42.0f, 30.0f, kText,
+                   eui::HorizontalAlign::Center);
+            const std::string seatedText =
+                std::to_string(room.seats.size()) + " / "
+                + std::to_string(room.config.maxSeats) + " seated";
+            textAt(ui, "lobby.table.seated", seatedText,
+                   0.0f, height * 0.42f + 42.0f, width, 26.0f, 15.0f, kMuted,
+                   eui::HorizontalAlign::Center);
+            textAt(ui, "lobby.table.phase", roomPhaseText(room.phase),
+                   0.0f, height * 0.42f + 68.0f, width, 24.0f, 13.0f,
+                   room.phase == holdem::protocol::RoomPhase::InHand ? kGold : kMuted,
+                   eui::HorizontalAlign::Center);
+
+            const int count = room.config.maxSeats;
+            const int humanIndex = own != nullptr ? own->seat : 0;
+            const float seatWidth = std::clamp(
+                width * (count >= table_layout::kCrowdedPlayerCount
+                    ? table_layout::kCrowdedSeatWidthRatio
+                    : table_layout::kNormalSeatWidthRatio),
+                table_layout::kSeatMinWidth,
+                table_layout::kSeatMaxWidth);
+            const float seatHeight = seatWidth * table_layout::kSeatHeightToWidth;
+            const float radiusX = std::min(
+                width * table_layout::kSeatRadiusXRatio,
+                width * 0.5f - seatWidth * table_layout::kSeatHorizontalEdgeReserve);
+            const float radiusY = std::min(
+                height * table_layout::kSeatRadiusYRatio,
+                height * 0.5f - seatHeight * table_layout::kSeatVerticalEdgeReserve);
+            const float centerX = width * 0.5f;
+            const float centerY = height * table_layout::kSeatCenterYRatio;
+
+            for (int seatIndex = 0; seatIndex < count; ++seatIndex) {
+                const int relative = (seatIndex - humanIndex + count) % count;
+                const float angle = kPi * 0.5f
+                    + 2.0f * kPi * static_cast<float>(relative)
+                        / static_cast<float>(count);
+
+                float offsetX = 0.0f;
+                float offsetY = 0.0f;
+                if (count == 9) {
+                    switch (relative) {
+                    case 1:
+                        offsetX = -width * table_layout::kNineSeatLowerSideOutwardXRatio;
+                        offsetY = height * table_layout::kNineSeatLowerSideDownYRatio;
+                        break;
+                    case 3:
+                        offsetX = -width * table_layout::kNineSeatUpperCornerOutwardXRatio;
+                        offsetY = -height * table_layout::kNineSeatUpperCornerUpYRatio;
+                        break;
+                    case 6:
+                        offsetX = width * table_layout::kNineSeatUpperCornerOutwardXRatio;
+                        offsetY = -height * table_layout::kNineSeatUpperCornerUpYRatio;
+                        break;
+                    case 8:
+                        offsetX = width * table_layout::kNineSeatLowerSideOutwardXRatio;
+                        offsetY = height * table_layout::kNineSeatLowerSideDownYRatio;
+                        break;
+                    default:
+                        break;
+                    }
+                }
+
+                const float seatX = std::clamp(
+                    centerX + radiusX * std::cos(angle) - seatWidth * 0.5f + offsetX,
+                    2.0f, width - seatWidth - 2.0f);
+                const float seatY = std::clamp(
+                    centerY + radiusY * std::sin(angle) - seatHeight * 0.5f + offsetY,
+                    2.0f, height - seatHeight - 2.0f);
+
+                const holdem::protocol::RoomSeat* occupant = nullptr;
+                for (const holdem::protocol::RoomSeat& seat : room.seats) {
+                    if (seat.seat == seatIndex) {
+                        occupant = &seat;
+                        break;
+                    }
+                }
+                const bool isOwn = occupant != nullptr
+                    && occupant->playerId == view.playerId;
+                const bool canSit = occupant == nullptr && waitingPhase
+                    && !(own != nullptr && own->ready);
+
+                PlayerSnapshot player;
+                player.index = seatIndex;
+                player.name = occupant == nullptr ? "虚位以待" : occupant->name;
+                player.human = isOwn;
+                player.chips = room.config.startingChips;
+
+                RoomSeatInfo roomSeat;
+                roomSeat.seat = seatIndex;
+                roomSeat.empty = occupant == nullptr;
+                roomSeat.owner = occupant != nullptr
+                    && occupant->playerId == room.ownerId;
+                roomSeat.connected = occupant != nullptr && occupant->connected;
+                roomSeat.ready = occupant != nullptr && occupant->ready;
+                roomSeat.bot = occupant != nullptr && occupant->isBot;
+
+                std::function<void()> activate;
+                if (canSit) {
+                    activate = [seatIndex] { remote.sit(seatIndex); };
+                }
+                composeSeat(ui, player, false, false, false, false,
+                            seatX, seatY, seatWidth, seatHeight,
+                            &roomSeat, activate);
+            }
+        }).build();
+}
+
 void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                        const holdem::client::RemoteView& view) {
     ui.stack("online.root")
@@ -1405,229 +1559,187 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                 room.phase == holdem::protocol::RoomPhase::Waiting
                 || room.phase == holdem::protocol::RoomPhase::Settled;
 
-            const float panelWidth = std::min(
-                1180.0f, std::max(360.0f, screen.width - 32.0f));
-            const float panelHeight = std::min(
-                820.0f, std::max(420.0f, screen.height - 32.0f));
-            const float panelX = std::max(0.0f, (screen.width - panelWidth) * 0.5f);
-            const float panelY = std::max(0.0f, (screen.height - panelHeight) * 0.5f);
-            const float pad = 26.0f;
-            const float innerWidth = panelWidth - pad * 2.0f;
+            const float shellWidth = std::max(
+                table_layout::kShellMinWidth,
+                screen.width * table_layout::kShellWidthRatio);
+            const float shellHeight = std::max(
+                table_layout::kShellMinHeight,
+                screen.height * table_layout::kShellHeightRatio);
+            const float innerWidth = shellWidth - table_layout::kShellPadding * 2.0f;
+            const float stageY = table_layout::kShellPadding
+                + table_layout::kHeaderHeight + table_layout::kSectionGap;
+            const float stageHeight = shellHeight
+                - table_layout::kShellPadding * 2.0f
+                - table_layout::kHeaderHeight
+                - table_layout::kFooterHeight
+                - table_layout::kSectionGap * 2.0f;
+            const float shellX = std::max(
+                0.0f, (screen.width - shellWidth) * 0.5f);
+            const float shellY = std::max(
+                0.0f, (screen.height - shellHeight) * 0.5f);
+            const float footerY = stageY + stageHeight + table_layout::kSectionGap;
 
-            ui.rect("online.panel.bg").position(panelX, panelY)
-                .size(panelWidth, panelHeight).color(kSurface).radius(12.0f)
-                .border(1.0f, kBorder)
-                .shadow(30.0f, 0.0f, 12.0f, {0.0f, 0.0f, 0.0f, 0.36f}).build();
+            ui.stack("online.shell")
+                .position(shellX, shellY).size(shellWidth, shellHeight)
+                .content([&] {
+                    ui.row("online.header")
+                        .position(table_layout::kShellPadding,
+                                  table_layout::kShellPadding)
+                        .size(innerWidth, table_layout::kHeaderHeight)
+                        .alignItems(eui::Align::CENTER)
+                        .content([&] {
+                            ui.stack("online.header.left")
+                                .size(innerWidth * 0.32f,
+                                      table_layout::kHeaderHeight)
+                                .content([&] {
+                                    textAt(ui, "online.header.title",
+                                           "Bot or Fold", 0.0f, 0.0f,
+                                           innerWidth * 0.32f, 40.0f, 32.0f, kText);
+                                    textAt(ui, "online.header.room",
+                                           "Room " + room.roomCode,
+                                           0.0f, 42.0f, innerWidth * 0.32f, 28.0f,
+                                           15.0f, kMuted);
+                                }).build();
+                            text(ui, "online.header.phase",
+                                 roomPhaseText(room.phase),
+                                 innerWidth * 0.36f, 44.0f, 24.0f,
+                                 room.phase == holdem::protocol::RoomPhase::InHand
+                                     ? kGold : kMuted,
+                                 eui::HorizontalAlign::Center);
+                            text(ui, "online.header.config",
+                                 std::string(room.config.mode == GameMode::ShortDeck
+                                     ? "SHORT DECK" : "STANDARD")
+                                     + "  |  " + std::to_string(room.config.maxSeats)
+                                     + " seats  |  "
+                                     + std::to_string(room.config.startingChips)
+                                     + " chips",
+                                 innerWidth * 0.32f, 44.0f, 15.0f, kMuted,
+                                 eui::HorizontalAlign::Right);
+                        }).build();
 
-            textAt(ui, "online.title", "Room " + room.roomCode,
-                   panelX + pad, panelY + pad, innerWidth, 44.0f, 30.0f, kText);
-            textAt(ui, "online.phase", roomPhaseText(room.phase),
-                   panelX + pad, panelY + pad + 44.0f, innerWidth, 24.0f, 15.0f,
-                   room.phase == holdem::protocol::RoomPhase::InHand ? kGold : kMuted);
-            textAt(ui, "online.config",
-                   std::string(room.config.mode == GameMode::ShortDeck
-                       ? "Short Deck" : "Standard")
-                       + "  |  " + std::to_string(room.config.maxSeats)
-                       + " seats  |  " + std::to_string(room.config.startingChips)
-                       + " chips",
-                   panelX + pad, panelY + pad + 66.0f, innerWidth, 24.0f, 15.0f, kMuted);
-            textAt(ui, "online.connection", onlineStatusText(view),
-                   panelX + pad, panelY + pad + 88.0f, innerWidth, 24.0f, 13.0f,
-                   (view.phase == holdem::client::SessionPhase::Disconnected
-                       || !state.onlineError.empty()) ? kRedHover : kMuted);
+                    composeLobbyTableStage(ui, view, room,
+                                           table_layout::kShellPadding,
+                                           stageY, innerWidth, stageHeight);
 
-            if (!state.onlineError.empty()
-                || view.phase == holdem::client::SessionPhase::Disconnected
-                || view.phase == holdem::client::SessionPhase::Reconnecting) {
-                ui.rect("online.banner.bg").position(panelX + pad, panelY + 112.0f)
-                    .size(innerWidth, 36.0f)
-                    .color({0.32f, 0.08f, 0.09f, 0.85f}).radius(6.0f)
-                    .border(1.0f, kRedHover).build();
-                textAt(ui, "online.banner.text", onlineStatusText(view),
-                       panelX + pad, panelY + 112.0f, innerWidth, 36.0f, 14.0f,
-                       kText, eui::HorizontalAlign::Center);
-            }
+                    ui.stack("online.footer")
+                        .position(table_layout::kShellPadding, footerY)
+                        .size(innerWidth, table_layout::kFooterHeight)
+                        .content([&] {
+                            float actionX = 0.0f;
+                            const auto addAction = [&](const std::string& id,
+                                                       const std::string& label,
+                                                       float width,
+                                                       const eui::Color& normal,
+                                                       const eui::Color& hover,
+                                                       const eui::Color& pressed,
+                                                       const std::function<void()>& callback,
+                                                       bool enabled = true) {
+                                components::button(ui, id)
+                                    .position(actionX, 0.0f).size(width, 48.0f)
+                                    .text(label).radius(7.0f).fontSize(15.0f)
+                                    .colors(normal, hover, pressed)
+                                    .disabled(!enabled)
+                                    .onClick(callback).build();
+                                actionX += width + 10.0f;
+                            };
 
-            const int columns = panelWidth >= 560.0f ? 3 : 2;
-            const int seatCount = room.config.maxSeats;
-            const int rows = (seatCount + columns - 1) / columns;
-            const float gridTop = panelY + 158.0f;
-            const float gap = 12.0f;
-            const float seatWidth = (innerWidth - gap * (columns - 1))
-                / static_cast<float>(columns);
-            const float maxSeatHeight = 118.0f;
-            const float actionHeight = 62.0f;
-            const float availableSeatHeight = panelHeight - 158.0f - pad
-                - actionHeight - 18.0f;
-            const float seatHeight = std::clamp(
-                (availableSeatHeight - gap * (rows - 1)) / static_cast<float>(rows),
-                56.0f, maxSeatHeight);
+                            if (seated && waitingPhase) {
+                                addAction("online.action.stand", "Stand", 110.0f,
+                                          kSurfaceRaised, kBorder, kSurface,
+                                          [] { remote.stand(); });
+                                if (!ready) {
+                                    addAction("online.action.ready", "Ready", 120.0f,
+                                              kGreen, kGreenHover, kGreenPressed,
+                                              [] { remote.setReady(true); });
+                                } else {
+                                    addAction("online.action.unready", "Unready",
+                                              130.0f, kGold, kGoldHover, kGoldPressed,
+                                              [] { remote.setReady(false); });
+                                }
+                            }
+                            const bool canStartHand = roomCanStart(room);
+                            if (isRoomOwner(view)
+                                && room.phase == holdem::protocol::RoomPhase::Waiting) {
+                                addAction("online.action.start", "Start game",
+                                          150.0f, kGreen, kGreenHover, kGreenPressed,
+                                          [] { remote.startGame(); }, canStartHand);
+                            }
+                            if (isRoomOwner(view)
+                                && room.phase == holdem::protocol::RoomPhase::Settled) {
+                                addAction("online.action.next", "Next hand",
+                                          140.0f, kGreen, kGreenHover, kGreenPressed,
+                                          [] { remote.nextHand(); }, canStartHand);
+                            }
+                            if (view.table.has_value()) {
+                                addAction("online.action.table", "View table",
+                                          140.0f, kGold, kGoldHover, kGoldPressed,
+                                          [] {
+                                              state.onlineShowTable = true;
+                                              app::requestUpdate();
+                                          });
+                            }
 
-            std::vector<const holdem::protocol::RoomSeat*> occupants(
-                static_cast<std::size_t>(seatCount), nullptr);
-            for (const holdem::protocol::RoomSeat& seat : room.seats) {
-                if (seat.seat >= 0 && seat.seat < seatCount) {
-                    occupants[static_cast<std::size_t>(seat.seat)] = &seat;
-                }
-            }
+                            if (actionX <= 1.0f) {
+                                const char* hint = !seated
+                                    ? "Click an empty seat at the table to sit down."
+                                    : (waitingPhase
+                                        ? "Waiting for the room to start."
+                                        : "Hand in progress.");
+                                textAt(ui, "online.footer.hint", hint, 0.0f, 0.0f,
+                                       innerWidth - 130.0f, 48.0f, 15.0f, kMuted);
+                            }
 
-            for (int seatIndex = 0; seatIndex < seatCount; ++seatIndex) {
-                const int column = seatIndex % columns;
-                const int row = seatIndex / columns;
-                const float seatX = panelX + pad
-                    + static_cast<float>(column) * (seatWidth + gap);
-                const float seatY = gridTop
-                    + static_cast<float>(row) * (seatHeight + gap);
-                const holdem::protocol::RoomSeat* occupant =
-                    occupants[static_cast<std::size_t>(seatIndex)];
-                const bool isOwn = occupant != nullptr
-                    && occupant->playerId == view.playerId;
-                const bool ownerSeat = occupant != nullptr
-                    && occupant->playerId == room.ownerId;
-                const bool canSit = occupant == nullptr && waitingPhase
-                    && !ready;
-                const std::string id = "online.seat." + std::to_string(seatIndex);
-
-                eui::Color background = isOwn
-                    ? eui::Color{0.10f, 0.22f, 0.16f, 0.98f}
-                    : eui::Color{0.085f, 0.105f, 0.095f, 0.98f};
-                if (occupant == nullptr)
-                    background = {0.065f, 0.080f, 0.072f, 0.92f};
-                else if (!occupant->connected && !occupant->isBot)
-                    background = {0.17f, 0.085f, 0.085f, 0.92f};
-
-                ui.stack(id)
-                    .position(seatX, seatY).size(seatWidth, seatHeight)
-                    .content([&] {
-                        const eui::Color border = isOwn ? kGreenHover
-                            : (occupant != nullptr && occupant->ready ? kGreen : kBorder);
-                        ui.rect(id + ".bg").size(seatWidth, seatHeight)
-                            .color(background).radius(9.0f)
-                            .border(isOwn ? 2.0f : 1.0f, border).build();
-                        const bool compactSeat = seatHeight < 84.0f;
-                        textAt(ui, id + ".number",
-                               "Seat " + std::to_string(seatIndex),
-                               12.0f, compactSeat ? 2.0f : 6.0f,
-                               seatWidth - 24.0f, compactSeat ? 16.0f : 22.0f,
-                               compactSeat ? 11.0f : 13.0f, kMuted);
-                        textAt(ui, id + ".name",
-                               occupant == nullptr ? "Empty" : occupant->name,
-                               12.0f, compactSeat ? 16.0f : seatHeight * 0.32f,
-                               seatWidth - 24.0f, compactSeat ? 20.0f : 30.0f,
-                               compactSeat ? 15.0f : 20.0f,
-                               occupant == nullptr ? kMuted : kText);
-                        std::string badges;
-                        if (occupant != nullptr) {
-                            badges = occupant->isBot ? "BOT"
-                                : (occupant->connected ? "Online" : "Offline");
-                            badges += occupant->ready ? "  |  Ready" : "  |  Not ready";
-                            if (ownerSeat) badges += "  |  OWNER";
-                            if (isOwn) badges += "  |  You";
-                        } else if (canSit) {
-                            badges = "Click to sit down";
-                        }
-                        textAt(ui, id + ".badges", badges, 12.0f,
-                               seatHeight - (compactSeat ? 18.0f : 28.0f),
-                               seatWidth - 24.0f, compactSeat ? 16.0f : 22.0f,
-                               compactSeat ? 11.0f : 13.0f,
-                               occupant != nullptr && occupant->ready
-                                   ? kGreenHover : kMuted);
-                        if (canSit) {
-                            ui.rect(id + ".hit").size(seatWidth, seatHeight)
-                                .color({0.0f, 0.0f, 0.0f, 0.0f}).zIndex(10)
-                                .interactive()
-                                .onClick([seatIndex] { remote.sit(seatIndex); })
-                                .build();
-                        }
-                    }).build();
-            }
-
-            const float actionY = panelY + panelHeight - pad - actionHeight;
-            float actionX = panelX + pad;
-            const auto addAction = [&](const std::string& id,
-                                       const std::string& label,
-                                       float width,
-                                       const eui::Color& normal,
-                                       const eui::Color& hover,
-                                       const eui::Color& pressed,
-                                       const std::function<void()>& callback,
-                                       bool enabled = true) {
-                components::button(ui, id)
-                    .position(actionX, actionY).size(width, 48.0f)
-                    .text(label).radius(7.0f).fontSize(15.0f)
-                    .colors(normal, hover, pressed).disabled(!enabled)
-                    .onClick(callback).build();
-                actionX += width + 10.0f;
-            };
-
-            if (seated && waitingPhase) {
-                addAction("online.action.stand", "Stand", 110.0f,
-                          kSurfaceRaised, kBorder, kSurface,
-                          [] { remote.stand(); });
-                if (!ready) {
-                    addAction("online.action.ready", "Ready", 120.0f,
-                              kGreen, kGreenHover, kGreenPressed,
-                              [] { remote.setReady(true); });
-                } else {
-                    addAction("online.action.unready", "Unready", 130.0f,
-                              kGold, kGoldHover, kGoldPressed,
-                              [] { remote.setReady(false); });
-                }
-            }
-            const bool canStartHand = roomCanStart(room);
-            if (isRoomOwner(view)
-                && room.phase == holdem::protocol::RoomPhase::Waiting) {
-                addAction("online.action.start", "Start game", 150.0f,
-                          kGreen, kGreenHover, kGreenPressed,
-                          [] { remote.startGame(); }, canStartHand);
-            }
-            if (isRoomOwner(view)
-                && room.phase == holdem::protocol::RoomPhase::Settled) {
-                addAction("online.action.next", "Next hand", 140.0f,
-                          kGreen, kGreenHover, kGreenPressed,
-                          [] { remote.nextHand(); }, canStartHand);
-            }
-            if (view.table.has_value()) {
-                addAction("online.action.table", "View table", 140.0f,
-                          kGold, kGoldHover, kGoldPressed,
-                          [] {
-                              state.onlineShowTable = true;
-                              app::requestUpdate();
-                          });
-            }
-            const float leaveX = panelX + panelWidth - pad - 110.0f;
-            if (actionX <= panelX + pad + 1.0f) {
-                textAt(ui, "online.action.hint",
-                       seated ? "Waiting for the room owner."
-                              : "Choose an empty seat to sit down.",
-                       actionX, actionY,
-                       std::max(0.0f, leaveX - actionX - 10.0f),
-                       48.0f, 15.0f, kMuted);
-            }
-            components::button(ui, "online.action.leave")
-                .position(leaveX, actionY).size(110.0f, 48.0f)
-                .text("Leave").radius(7.0f).fontSize(15.0f)
-                .colors(kRed, kRedHover, kRedPressed)
-                .onClick([] { leaveOnline(true); }).build();
+                            components::button(ui, "online.action.leave")
+                                .position(innerWidth - 110.0f, 0.0f)
+                                .size(110.0f, 48.0f).text("Leave").radius(7.0f)
+                                .fontSize(15.0f)
+                                .colors(kRed, kRedHover, kRedPressed)
+                                .onClick([] { leaveOnline(true); }).build();
+                        }).build();
+                }).build();
         }).build();
 }
 
 void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                  bool winner, bool showCards, bool botThinking,
-                 float x, float y, float width, float height) {
+                 float x, float y, float width, float height,
+                 const RoomSeatInfo* roomSeat,
+                 const std::function<void()>& onActivate) {
     const std::string id = "game.seat." + std::to_string(player.index);
     eui::Color background = player.human
         ? eui::Color{0.11f, 0.18f, 0.15f, 0.98f}
         : eui::Color{0.075f, 0.105f, 0.092f, 0.96f};
     if (player.folded) background = {0.10f, 0.10f, 0.10f, 0.82f};
+    if (roomSeat != nullptr) {
+        if (roomSeat->empty) {
+            background = {0.060f, 0.075f, 0.066f, 0.90f};
+        } else if (!roomSeat->connected && !roomSeat->bot) {
+            background = {0.17f, 0.085f, 0.085f, 0.94f};
+        } else if (roomSeat->ready) {
+            background = player.human
+                ? eui::Color{0.10f, 0.22f, 0.16f, 0.98f}
+                : eui::Color{0.085f, 0.16f, 0.115f, 0.96f};
+        }
+    }
+
+    const bool roomEmpty = roomSeat != nullptr && roomSeat->empty;
+    float borderWidth = winner ? 3.0f : (player.active ? 2.0f : 1.0f);
+    eui::Color borderColor = winner ? kRedHover
+        : (player.active ? kGold : kBorder);
+    if (roomSeat != nullptr) {
+        borderWidth = player.human ? 2.0f : 1.0f;
+        borderColor = player.human ? kGreenHover
+            : (roomSeat->empty ? kBorder
+               : (!roomSeat->connected && !roomSeat->bot ? kRedHover
+                  : (roomSeat->ready ? kGreen : kBorder)));
+    }
 
     ui.stack(id)
         .position(x, y).size(width, height)
         .content([&] {
             ui.rect(id + ".bg")
                 .size(width, height).color(background).radius(9.0f)
-                .border(winner ? 3.0f : (player.active ? 2.0f : 1.0f),
-                        winner ? kRedHover : (player.active ? kGold : kBorder))
+                .border(borderWidth, borderColor)
                 .shadow(winner ? 20.0f : (player.active ? 18.0f : 8.0f), 0.0f, 4.0f,
                         winner ? eui::Color{0.76f, 0.25f, 0.27f, 0.42f}
                                : (player.active ? eui::Color{0.85f, 0.62f, 0.14f, 0.34f}
@@ -1637,27 +1749,32 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                          | core::AnimProperty::Shadow)
                 .build();
 
-            const float cardWidth = std::min(
-                height * table_layout::kHoleCardHeightRatio
-                    / table_layout::kCardHeightToWidth,
-                width * table_layout::kHoleCardMaxWidthRatio);
-            const float cardHeight = cardWidth * table_layout::kCardHeightToWidth;
-            const float cardX = width * table_layout::kHoleCardXRatio;
-            const float cardY = height * table_layout::kHoleCardYRatio;
-            const float cardStep = cardWidth * table_layout::kHoleCardStepRatio;
-            const CardSnapshot* first = player.cards.empty() ? nullptr : &player.cards[0];
-            const CardSnapshot* second = player.cards.size() < 2 ? nullptr : &player.cards[1];
-            // Fold 后保留稳定卡牌容器但隐藏所有层；摊牌时牌面层会从该
-            // 隐藏状态翻转出现。ID 采用 seat.<n>.cards.<n> 的固定层级。
-            // 本人即使已弃牌也继续显示底牌，只对对手隐藏弃牌。
-            const bool suppressCards = player.folded && !player.human;
-            composeCard(ui, id + ".cards.0", first, cardX, cardY,
-                        cardWidth, cardHeight, true, suppressCards,
-                        static_cast<float>(player.index) * 0.018f);
-            composeCard(ui, id + ".cards.1", second, cardX + cardStep, cardY,
-                        cardWidth, cardHeight, true, suppressCards,
-                        static_cast<float>(player.index) * 0.018f
-                            + motion::kCardStagger);
+            // 房间空位只复用人名/状态信息框，不绘制牌位。
+            if (!roomEmpty) {
+                const float cardWidth = std::min(
+                    height * table_layout::kHoleCardHeightRatio
+                        / table_layout::kCardHeightToWidth,
+                    width * table_layout::kHoleCardMaxWidthRatio);
+                const float cardHeight = cardWidth * table_layout::kCardHeightToWidth;
+                const float cardX = width * table_layout::kHoleCardXRatio;
+                const float cardY = height * table_layout::kHoleCardYRatio;
+                const float cardStep = cardWidth * table_layout::kHoleCardStepRatio;
+                const CardSnapshot* first =
+                    player.cards.empty() ? nullptr : &player.cards[0];
+                const CardSnapshot* second =
+                    player.cards.size() < 2 ? nullptr : &player.cards[1];
+                // Fold 后保留稳定卡牌容器但隐藏所有层；摊牌时牌面层会从该
+                // 隐藏状态翻转出现。ID 采用 seat.<n>.cards.<n> 的固定层级。
+                // 本人即使已弃牌也继续显示底牌，只对对手隐藏弃牌。
+                const bool suppressCards = player.folded && !player.human;
+                composeCard(ui, id + ".cards.0", first, cardX, cardY,
+                            cardWidth, cardHeight, true, suppressCards,
+                            static_cast<float>(player.index) * 0.018f);
+                composeCard(ui, id + ".cards.1", second, cardX + cardStep, cardY,
+                            cardWidth, cardHeight, true, suppressCards,
+                            static_cast<float>(player.index) * 0.018f
+                                + motion::kCardStagger);
+            }
 
             const float infoX = width * table_layout::kPlayerInfoXRatio;
             const float infoWidth = width * table_layout::kPlayerInfoWidthRatio;
@@ -1669,30 +1786,50 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                 width * table_layout::kPlayerDetailFontRatio,
                 table_layout::kPlayerDetailFontMin,
                 table_layout::kPlayerDetailFontMax);
+            std::string positionLabel = "Pos  " + compactPosition(player.position);
+            std::string stackLabel = "Stack  " + std::to_string(player.chips);
+            std::string committedLabel = "Committed " + std::to_string(player.committed);
+            eui::Color stackColor = player.active ? kGold : kMuted;
+            eui::Color committedColor = kGold;
+            if (roomSeat != nullptr) {
+                if (roomEmpty) {
+                    positionLabel = "Seat " + std::to_string(roomSeat->seat);
+                    stackLabel.clear();
+                    committedLabel.clear();
+                } else {
+                    positionLabel = roomSeat->ready ? "Ready" : "Not ready";
+                    stackLabel = "Chips  " + std::to_string(player.chips);
+                    if (roomSeat->owner) committedLabel = "Owner";
+                    else if (roomSeat->bot) committedLabel = "Bot";
+                    else committedLabel = roomSeat->connected ? "Online" : "Offline";
+                    committedColor = roomSeat->connected || roomSeat->bot
+                        ? kGold : kRedHover;
+                }
+            }
             ui.text(id + ".name").position(
                     infoX, height * table_layout::kPlayerNameYRatio)
                 .size(infoWidth, height * table_layout::kPlayerNameHeightRatio)
                 .text(player.name)
-                // .text(player.name + (player.human ? " (You)" : ""))
                 .fontSize(nameFont)
                 .lineHeight(nameFont + table_layout::kPlayerFontLineHeightExtra)
-                .color(kText)
+                .color(roomEmpty ? kMuted : kText)
                 .verticalAlign(eui::VerticalAlign::Center).build();
             ui.text(id + ".position").position(
                     infoX, height * table_layout::kPlayerPositionYRatio)
                 .size(infoWidth, height * table_layout::kPlayerPositionHeightRatio)
-                .text("Pos  " + compactPosition(player.position))
+                .text(positionLabel)
                 .fontSize(detailFont)
                 .lineHeight(detailFont + table_layout::kPlayerFontLineHeightExtra)
-                .color(kMuted)
+                .color(roomSeat != nullptr && roomSeat->ready && !roomEmpty
+                    ? kGreenHover : kMuted)
                 .verticalAlign(eui::VerticalAlign::Center).build();
             ui.text(id + ".stack").position(
                     infoX, height * table_layout::kPlayerStackYRatio)
                 .size(infoWidth, height * table_layout::kPlayerStackHeightRatio)
-                .text("Stack  " + std::to_string(player.chips))
+                .text(stackLabel)
                 .fontSize(detailFont)
                 .lineHeight(detailFont + table_layout::kPlayerFontLineHeightExtra)
-                .color(player.active ? kGold : kMuted)
+                .color(stackColor)
                 .transition(motion::kSeatHighlightDuration, core::Ease::OutCubic)
                 .animate(core::AnimProperty::TextColor)
                 .verticalAlign(eui::VerticalAlign::Center).build();
@@ -1707,14 +1844,15 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                         player.active ? kGold : eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
                 .transition(motion::kSeatHighlightDuration, core::Ease::OutCubic)
                 .animate(core::AnimProperty::Color | core::AnimProperty::Border)
+                .opacity(roomEmpty ? 0.0f : 1.0f)
                 .build();
             ui.text(id + ".committed").position(
                     infoX, height * table_layout::kPlayerCommittedYRatio)
                 .size(infoWidth, height * table_layout::kPlayerCommittedHeightRatio)
-                .text("Committed " + std::to_string(player.committed))
+                .text(committedLabel)
                 .fontSize(detailFont)
                 .lineHeight(detailFont + table_layout::kPlayerFontLineHeightExtra)
-                .color(kGold)
+                .color(committedColor)
                 .verticalAlign(eui::VerticalAlign::Center).build();
             ui.rect(id + ".action.bg").position(
                     infoX, height * table_layout::kPlayerActionYRatio)
@@ -1722,7 +1860,26 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                 .color({0.035f, 0.065f, 0.052f, 0.88f}).radius(6.0f).build();
             // 牌局进行中，这个文本框显示玩家最近一次操作；
             // round 结算后复用同一个区域显示牌型，kicker 独占第二行。
-            const SeatBottomText bottomText = seatBottomText(player, showCards);
+            SeatBottomText bottomText;
+            if (roomSeat != nullptr) {
+                if (roomEmpty) {
+                    bottomText.primary = "Click to sit";
+                } else {
+                    bottomText.primary = roomSeat->ready ? "Ready" : "Not ready";
+                    if (roomSeat->owner) bottomText.secondary = "Owner";
+                    else if (roomSeat->bot) bottomText.secondary = "Bot";
+                    else if (!roomSeat->connected) bottomText.secondary = "Offline";
+                }
+            } else {
+                bottomText = seatBottomText(player, showCards);
+            }
+            eui::Color actionColor = !showCards && player.folded ? kRedHover : kText;
+            if (roomSeat != nullptr) {
+                actionColor = roomEmpty ? kMuted
+                    : (roomSeat->ready ? kGreenHover
+                       : ((!roomSeat->connected && !roomSeat->bot)
+                          ? kRedHover : kText));
+            }
             const bool hasSecondaryLine = !bottomText.secondary.empty();
             const float actionY = height * table_layout::kPlayerActionYRatio;
             const float actionHeight = height * table_layout::kPlayerActionHeightRatio;
@@ -1737,7 +1894,7 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                 .size(infoWidth, primaryHeight)
                 .text(bottomText.primary).fontSize(primaryFont)
                 .lineHeight(primaryFont + 1.0f)
-                .color(!showCards && player.folded ? kRedHover : kText)
+                .color(actionColor)
                 .horizontalAlign(eui::HorizontalAlign::Center)
                 .verticalAlign(eui::VerticalAlign::Center).build();
             const float secondaryFont = std::max(9.0f, detailFont * 0.78f);
@@ -1802,6 +1959,14 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                     .fontSize(dealerSize * 0.50f).lineHeight(dealerSize * 0.62f)
                     .color(kBackground).horizontalAlign(eui::HorizontalAlign::Center)
                     .verticalAlign(eui::VerticalAlign::Center).build();
+            }
+
+            if (onActivate) {
+                ui.rect(id + ".hit")
+                    .size(width, height)
+                    .color({0.0f, 0.0f, 0.0f, 0.0f})
+                    .zIndex(20).interactive()
+                    .onClick(onActivate).build();
             }
         }).build();
 }
