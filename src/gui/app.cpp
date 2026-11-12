@@ -1750,8 +1750,8 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                          | core::AnimProperty::Shadow)
                 .build();
 
-            // 房间空位只复用人名/状态信息框，不绘制牌位。
-            if (!roomEmpty) {
+            // 房间阶段还没有发牌，所有座位（含已入座玩家）都不绘制牌位。
+            if (roomSeat == nullptr) {
                 const float cardWidth = std::min(
                     height * table_layout::kHoleCardHeightRatio
                         / table_layout::kCardHeightToWidth,
