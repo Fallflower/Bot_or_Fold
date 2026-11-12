@@ -1716,9 +1716,11 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
         } else if (!roomSeat->connected && !roomSeat->bot) {
             background = {0.17f, 0.085f, 0.085f, 0.94f};
         } else if (roomSeat->ready) {
-            background = player.human
-                ? eui::Color{0.10f, 0.22f, 0.16f, 0.98f}
-                : eui::Color{0.085f, 0.16f, 0.115f, 0.96f};
+            background = {0.085f, 0.16f, 0.115f, 0.96f};
+        } else {
+            // 已入座但未准备：与牌局 waiting 状态一致使用黄色，
+            // 不再因“本人”而显示成已准备的绿色。
+            background = {0.155f, 0.125f, 0.055f, 0.94f};
         }
     }
 
@@ -1727,11 +1729,10 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
     eui::Color borderColor = winner ? kRedHover
         : (player.active ? kGold : kBorder);
     if (roomSeat != nullptr) {
-        borderWidth = player.human ? 2.0f : 1.0f;
-        borderColor = player.human ? kGreenHover
-            : (roomSeat->empty ? kBorder
-               : (!roomSeat->connected && !roomSeat->bot ? kRedHover
-                  : (roomSeat->ready ? kGreen : kBorder)));
+        borderWidth = 1.0f;
+        borderColor = roomSeat->empty ? kBorder
+            : (!roomSeat->connected && !roomSeat->bot ? kRedHover
+               : (roomSeat->ready ? kGreen : kGold));
     }
 
     ui.stack(id)
@@ -1820,8 +1821,11 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                 .text(positionLabel)
                 .fontSize(detailFont)
                 .lineHeight(detailFont + table_layout::kPlayerFontLineHeightExtra)
-                .color(roomSeat != nullptr && roomSeat->ready && !roomEmpty
-                    ? kGreenHover : kMuted)
+                .color(roomSeat != nullptr && !roomEmpty
+                    ? (roomSeat->ready ? kGreenHover
+                       : ((!roomSeat->connected && !roomSeat->bot)
+                          ? kRedHover : kGold))
+                    : kMuted)
                 .verticalAlign(eui::VerticalAlign::Center).build();
             ui.text(id + ".stack").position(
                     infoX, height * table_layout::kPlayerStackYRatio)
@@ -1878,7 +1882,7 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                 actionColor = roomEmpty ? kMuted
                     : (roomSeat->ready ? kGreenHover
                        : ((!roomSeat->connected && !roomSeat->bot)
-                          ? kRedHover : kText));
+                          ? kRedHover : kGold));
             }
             const bool hasSecondaryLine = !bottomText.secondary.empty();
             const float actionY = height * table_layout::kPlayerActionYRatio;
