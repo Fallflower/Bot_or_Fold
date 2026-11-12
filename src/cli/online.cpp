@@ -440,7 +440,7 @@ struct MenuEntry {
 };
 
 void printMenuEntries(const std::vector<MenuEntry>& entries,
-                      bool includePrompt) {
+                      bool includePrompt, bool choicePrompt = false) {
     std::cout << "==========================\n";
     for (const MenuEntry& entry : entries) {
         std::cout << "=== " << std::left << std::setw(16) << entry.label
@@ -449,20 +449,35 @@ void printMenuEntries(const std::vector<MenuEntry>& entries,
     std::cout << "=== QUIT         [q] ===\n";
     std::cout << "==========================\n";
     if (includePrompt) {
-        std::cout << "Please Choose [";
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            if (i > 0) std::cout << ' ';
-            std::cout << entries[i].key;
+        if (choicePrompt) {
+            std::cout << "Please Choose: {";
+            for (const MenuEntry& entry : entries) {
+                std::cout << entry.key << ' ';
+            }
+            std::cout << "q [Esc]}: " << std::flush;
+        } else {
+            std::cout << "Please Choose [";
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                if (i > 0) std::cout << ' ';
+                std::cout << entries[i].key;
+            }
+            std::cout << " q/Esc]: " << std::flush;
         }
-        std::cout << " q/Esc]: " << std::flush;
     }
 }
 
 int waitMenu(const std::vector<MenuEntry>& entries,
-             client::RemoteSession& session) {
-    printMenuEntries(entries, true);
+             client::RemoteSession& session,
+             std::uint64_t renderedGeneration,
+             bool choicePrompt = false) {
+    // 渲染后到进入等待之间可能已经有新消息；先比较版本号，避免漏掉更新。
+    if (session.generation() != renderedGeneration) return kMenuRefresh;
+    printMenuEntries(entries, true, choicePrompt);
     RawTerminal raw;
     for (;;) {
+        if (session.generation() != renderedGeneration) {
+            return kMenuRefresh;
+        }
         if (keyAvailable()) {
             int key = readKey();
             if (key < 0 || key == 3 || key == 27) {
@@ -481,7 +496,10 @@ int waitMenu(const std::vector<MenuEntry>& entries,
                 }
             }
         }
-        if (session.waitForChange(100ms)) return kMenuRefresh;
+        if (session.waitForChange(100ms)
+            && session.generation() != renderedGeneration) {
+            return kMenuRefresh;
+        }
     }
 }
 
@@ -599,17 +617,15 @@ int runActionMenu(client::RemoteSession& session,
     }
 
     std::vector<MenuEntry> menu;
-    std::string options;
     for (const ChoiceItem& item : items) {
         menu.push_back({item.key, item.label});
-        options.push_back(item.key);
     }
-    options += "q";
-    options += '\x1b';
-    printMenuEntries(menu, false);
 
-    int key = Choice("Please Choose: ", options.c_str());
-    if (key == 27 || std::tolower(key) == 'q') return kMenuQuit;
+    // 使用可刷新的菜单循环而不是阻塞 Choice：等待行动期间到达的超时、
+    // 断线或房间消息都能立即触发重绘。
+    const int key = waitMenu(menu, session, view.generation, true);
+    if (key == kMenuQuit) return kMenuQuit;
+    if (key == kMenuRefresh) return kMenuRefresh;
 
     const ChoiceItem* selected = nullptr;
     for (const ChoiceItem& item : items) {
@@ -624,17 +640,14 @@ int runActionMenu(client::RemoteSession& session,
     case 1: action = CALL; break;
     case 2: {
         action = RAISE;
-        std::cout << "Bet Amount (min " << decision.minRaise
-                  << ", max " << decision.maxRaise << "): " << std::flush;
-        if (!(std::cin >> amount)) {
-            std::cin.clear();
-            std::cin.ignore(std::numeric_limits<std::streamsize>::max(),
-                            '\n');
-            std::cout << "Invalid amount.\n";
-            return kMenuRefresh;
-        }
-        std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-        if (amount < decision.minRaise || amount > decision.maxRaise) {
+        std::string amountText;
+        if (!readLine("Bet Amount (min " + std::to_string(decision.minRaise)
+                          + ", max " + std::to_string(decision.maxRaise)
+                          + "): ",
+                      amountText)
+            || !parseInt(amountText, 1, 2000000000, amount)
+            || amount < decision.minRaise
+            || amount > decision.maxRaise) {
             std::cout << "Invalid amount.\n";
             return kMenuRefresh;
         }
@@ -864,6 +877,12 @@ int runOnlineCli(int argc, char** argv) {
             forceRender = false;
         }
 
+        // 渲染期间若已有新消息到达，先重绘，避免用旧视图进入菜单。
+        if (session.generation() != view.generation) {
+            forceRender = true;
+            continue;
+        }
+
         if (view.table.has_value()
             && view.table->table.awaitingHumanAction) {
             const std::uint64_t handId = view.table->meta.handId;
@@ -881,7 +900,8 @@ int runOnlineCli(int argc, char** argv) {
 
         if (view.table.has_value()
             && !view.table->table.roundEnded) {
-            const int key = waitMenu({{'1', "Status"}}, session);
+            const int key =
+                waitMenu({{'1', "Status"}}, session, view.generation);
             if (key == kMenuQuit) quit = true;
             forceRender = true;
             continue;
@@ -893,7 +913,7 @@ int runOnlineCli(int argc, char** argv) {
         for (const UiEntry& entry : entries) {
             menu.push_back({entry.key, entry.label});
         }
-        const int key = waitMenu(menu, session);
+        const int key = waitMenu(menu, session, view.generation);
         if (key == kMenuQuit) {
             quit = true;
             continue;

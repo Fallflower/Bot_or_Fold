@@ -39,11 +39,18 @@ PTY 和真实终端时序，适合 UI/同步改动后的手动或夜间回归。
 - 弃牌者结束阶段仍能看到自己的底牌，对方看不到；
 - 对手退出后房主视图中的连接状态变化。
 
-## 已知问题（2026-11-12 测试发现）
+## 当前状态（2026-11-12）
 
-当前脚本可能报告 `hand* result arrived` / `result blocks available` 失败：
-`hand_result` 有时不会立即出现在某一侧的终端界面上，直到下一次按键或
-消息触发重绘。根因是客户端主循环的“渲染后进入阻塞菜单”之间存在
-generation 竞态，详见
-`design-notes/p3-1-cli-sync-test-report.md`。该问题尚未修复，脚本保留
-失败检查作为回归信号。
+初版测试发现 `hand_result` 偶发不显示，根因是“渲染完成”与“进入阻塞
+菜单”之间的 generation 竞态。修复后：
+
+- `waitMenu` 以渲染时的 generation 为基线，进入等待前和每轮循环都会
+  比较；主循环渲染后也会再检查一次；
+- 行动菜单改为可刷新按键循环，不再使用阻塞 `Choice`；
+- `RemoteSession` 暂存结算时的 `room_state(Settled)`，等最终
+  `roundEnded` 的 `table_view` 到达后一次性应用。
+
+Debug 连续 3 轮、Release 1 轮 PTY 场景均为 **102/102** 通过。若脚本
+再次失败，优先检查
+`RemoteSession` 的 generation 与 `waitMenu` 基线。完整报告见
+`design-notes/p3-1-cli-sync-test-report.md`。

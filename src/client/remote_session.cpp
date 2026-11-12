@@ -24,6 +24,10 @@ struct RemoteSession::Impl {
     RemoteView state;
     std::unique_ptr<IClientConnection> connection;
     std::uint64_t nextRequest = 1;
+    // 结算时服务端先发 room_state(Settled)，再发最终 table_view；
+    // 暂存前者，等最终牌桌视图到达后一次性应用，避免中间出现
+    // “Settled 房间 + 进行中牌桌”的不一致画面。
+    std::optional<protocol::RoomState> pendingRoom;
 
     std::string nextRequestId() {
         return "c" + std::to_string(nextRequest++);
@@ -73,6 +77,7 @@ void RemoteSession::Impl::onMessage(
             state.sessionToken = hello.sessionToken;
             if (state.phase == SessionPhase::Reconnecting) {
                 // 服务端没有恢复房间，只确认了身份。
+                pendingRoom.reset();
                 state.room.reset();
                 state.table.reset();
                 state.roomCode.clear();
@@ -84,6 +89,7 @@ void RemoteSession::Impl::onMessage(
             const protocol::Resync resync =
                 protocol::parsePayload<protocol::Resync>(
                     envelope, protocol::message_type::resync);
+            pendingRoom.reset();
             state.room = resync.room;
             state.roomCode = resync.room.roomCode;
             state.table = resync.table;
@@ -99,20 +105,31 @@ void RemoteSession::Impl::onMessage(
             const protocol::RoomState room =
                 protocol::parsePayload<protocol::RoomState>(
                     envelope, protocol::message_type::roomState);
-            if (state.roomCode != room.roomCode) {
-                state.table.reset();
-                state.handResult.reset();
+            const bool deferSettlement =
+                room.phase == protocol::RoomPhase::Settled
+                && state.table.has_value()
+                && !state.table->table.roundEnded;
+            if (deferSettlement) {
+                pendingRoom = room;
+            } else {
+                pendingRoom.reset();
+                if (state.roomCode != room.roomCode) {
+                    state.table.reset();
+                    state.handResult.reset();
+                }
+                state.room = room;
+                state.roomCode = room.roomCode;
+                state.phase =
+                    room.phase == protocol::RoomPhase::InHand
+                    ? SessionPhase::InHand
+                    : SessionPhase::InRoom;
             }
-            state.room = room;
-            state.roomCode = room.roomCode;
-            state.phase =
-                room.phase == protocol::RoomPhase::InHand
-                ? SessionPhase::InHand
-                : SessionPhase::InRoom;
         } else if (type == protocol::message_type::tableView) {
             const protocol::TableView view =
                 protocol::parsePayload<protocol::TableView>(
                     envelope, protocol::message_type::tableView);
+            const std::uint64_t previousHand =
+                state.table.has_value() ? state.table->meta.handId : 0;
             bool accept = true;
             if (state.table.has_value()) {
                 if (view.meta.handId < state.table->meta.handId) {
@@ -131,6 +148,21 @@ void RemoteSession::Impl::onMessage(
                 state.table = view;
                 state.roomCode = view.meta.roomCode;
                 state.phase = SessionPhase::InHand;
+
+                if (pendingRoom.has_value()) {
+                    if (view.table.roundEnded) {
+                        const protocol::RoomState room = *pendingRoom;
+                        pendingRoom.reset();
+                        state.room = room;
+                        state.roomCode = room.roomCode;
+                        state.phase =
+                            room.phase == protocol::RoomPhase::InHand
+                            ? SessionPhase::InHand
+                            : SessionPhase::InRoom;
+                    } else if (view.meta.handId != previousHand) {
+                        pendingRoom.reset();
+                    }
+                }
             }
         } else if (type == protocol::message_type::handResult) {
             state.handResult =
@@ -293,6 +325,11 @@ bool RemoteSession::ping() {
 RemoteView RemoteSession::snapshot() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->state;
+}
+
+std::uint64_t RemoteSession::generation() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->state.generation;
 }
 
 bool RemoteSession::waitForChange(std::chrono::milliseconds timeout) {

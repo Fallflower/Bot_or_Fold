@@ -66,6 +66,8 @@ public:
     bool ping();
 
     RemoteView snapshot() const;
+    // 单调递增的本地状态版本号；用于“渲染后等待”避免漏掉更新。
+    std::uint64_t generation() const;
     // 等待任意状态/消息变化；超时返回 false。
     bool waitForChange(std::chrono::milliseconds timeout);
 

@@ -254,6 +254,49 @@ int main() {
         assert(connection->sent.size() == beforeIdle);
     }
 
+    // 结算消息合并：room_state(Settled) 先到、最终 table_view 后到时，
+    // 不应出现“Settled 房间 + 进行中牌桌”的中间视图。
+    {
+        RemoteSession session;
+        FakeConnection* connection = attach(session);
+        session.sendHello("Alice");
+        connection->deliver(makeMessage(
+            message_type::helloOk,
+            HelloOk{7, "token-7", "0.1.0"}, "h1"));
+        connection->deliver(makeMessage(
+            message_type::roomState,
+            makeRoom("ABC123", RoomPhase::InHand), "r1"));
+        connection->deliver(makeMessage(
+            message_type::tableView,
+            makeView("ABC123", 2, 1, 1, true), "t1"));
+        assert(session.snapshot().room->phase == RoomPhase::InHand);
+
+        connection->deliver(makeMessage(
+            message_type::roomState,
+            makeRoom("ABC123", RoomPhase::Settled), "r2"));
+        // 结算房间状态被暂存，等待最终牌桌视图。
+        assert(session.snapshot().room->phase == RoomPhase::InHand);
+        assert(!session.snapshot().table->table.roundEnded);
+
+        TableView ended = makeView("ABC123", 2, 2, 2, false);
+        ended.table.stateCode = 4;
+        ended.table.state = "end";
+        ended.table.roundEnded = true;
+        ended.table.roundSettled = true;
+        ended.table.activePlayerIndex = -1;
+        ended.table.awaitingHumanAction = false;
+        ended.table.decision = DecisionRequest{};
+        for (PlayerSnapshot& player : ended.table.players) {
+            player.active = false;
+        }
+        connection->deliver(makeMessage(
+            message_type::tableView, ended, "t2"));
+        const RemoteView settled = session.snapshot();
+        assert(settled.room->phase == RoomPhase::Settled);
+        assert(settled.table->table.roundEnded);
+        assert(settled.phase == SessionPhase::InRoom);
+    }
+
     // 错误、下一手、心跳、resync 与连接关闭。
     {
         RemoteSession session;
