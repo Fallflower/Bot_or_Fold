@@ -5,6 +5,7 @@ CLAUDE.md
 *.o
 *.exe
 *log*.txt
+holdem_session.txt
 
 /main
 build*/

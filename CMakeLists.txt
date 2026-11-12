@@ -249,7 +249,7 @@ if(HOLDEM_BUILD_GUI)
     else()
         set_target_properties(holdem_gui PROPERTIES OUTPUT_NAME "bot-or-fold")
     endif()
-    target_link_libraries(holdem_gui PRIVATE holdem_core)
+    target_link_libraries(holdem_gui PRIVATE holdem_core holdem_client)
     target_compile_options(holdem_gui PRIVATE ${HOLDEM_CXX_FLAGS})
     eui_neo_configure_app(holdem_gui)
     add_custom_command(TARGET holdem_gui POST_BUILD

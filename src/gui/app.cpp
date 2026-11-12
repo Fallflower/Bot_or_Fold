@@ -1,11 +1,16 @@
 #include "eui_neo.h"
 #include "gameController.h"
 #include "guiPresentation.h"
+#include "holdem/client/remote_session.h"
 #include "position.h"
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <vector>
@@ -196,9 +201,29 @@ struct UiState {
     bool animationObservedSettledRound = false;
     std::vector<int> animationCommitted;
     std::vector<int> chipFlightAmounts;
+
+    // 在线模式。onlineSelected 只决定设置页显示哪一组控件；
+    // onlineActive 表示当前已经接管游戏画面（连接中、房间中或牌局中）。
+    bool onlineSelected = false;
+    bool onlineActive = false;
+    bool onlineConnecting = false;
+    bool onlineReconnectInFlight = false;
+    bool onlineShowTable = false;
+    bool onlineIntentSent = false;
+    bool onlinePollRunning = false;
+    int onlineIntent = 0;  // 0 none, 1 create, 2 join
+    int onlineCreate = 0;  // 0 create, 1 join
+    std::string serverAddress = "127.0.0.1:7777";
+    std::string joinCode;
+    std::string onlineError;
+    std::string savedToken;
+    bool savedSessionLoaded = false;
+    std::uint64_t onlineShownHandId = 0;
+    std::chrono::steady_clock::time_point nextReconnectAt{};
 };
 
 GameController controller;
+holdem::client::RemoteSession remote;
 UiState state;
 
 void text(eui::Ui& ui, const std::string& id, const std::string& value,
@@ -206,6 +231,387 @@ void text(eui::Ui& ui, const std::string& id, const std::string& value,
           const eui::Color& color = kText,
           eui::HorizontalAlign align = eui::HorizontalAlign::Left) {
     ui.text(id)
+        .size(width, height)
+        .text(value)
+        .fontSize(fontSize)
+        .lineHeight(fontSize + 4.0f)
+        .color(color)
+        .horizontalAlign(align)
+        .verticalAlign(eui::VerticalAlign::Center)
+        .build();
+}
+
+IGameFrontend& activeFrontend() {
+    return state.onlineActive
+        ? static_cast<IGameFrontend&>(remote)
+        : static_cast<IGameFrontend&>(controller);
+}
+
+bool parseServerAddress(const std::string& address, std::string& host,
+                        std::uint16_t& port) {
+    const std::size_t colon = address.rfind(':');
+    host = colon == std::string::npos ? address : address.substr(0, colon);
+    if (host.empty()) return false;
+    if (colon == std::string::npos) {
+        port = 7777;
+        return true;
+    }
+    int parsed = 0;
+    bool anyDigit = false;
+    for (std::size_t i = colon + 1; i < address.size(); ++i) {
+        const unsigned char ch = static_cast<unsigned char>(address[i]);
+        if (!std::isdigit(ch)) return false;
+        anyDigit = true;
+        parsed = parsed * 10 + static_cast<int>(ch - '0');
+        if (parsed > 65535) return false;
+    }
+    if (!anyDigit || parsed < 1) return false;
+    port = static_cast<std::uint16_t>(parsed);
+    return true;
+}
+
+std::string trimmed(std::string value) {
+    const auto notSpace = [](unsigned char ch) { return std::isspace(ch) == 0; };
+    value.erase(value.begin(),
+                std::find_if(value.begin(), value.end(), notSpace));
+    value.erase(std::find_if(value.rbegin(), value.rend(), notSpace).base(),
+                value.end());
+    return value;
+}
+
+const holdem::protocol::RoomSeat* ownRoomSeat(const holdem::client::RemoteView& view) {
+    if (!view.room.has_value()) return nullptr;
+    for (const holdem::protocol::RoomSeat& seat : view.room->seats) {
+        if (seat.playerId == view.playerId) return &seat;
+    }
+    return nullptr;
+}
+
+bool isRoomOwner(const holdem::client::RemoteView& view) {
+    return view.room.has_value() && view.room->ownerId == view.playerId;
+}
+
+bool roomCanStart(const holdem::protocol::RoomState& room) {
+    int humans = 0;
+    for (const holdem::protocol::RoomSeat& seat : room.seats) {
+        if (seat.isBot) continue;
+        ++humans;
+        if (!seat.connected || !seat.ready) return false;
+    }
+    return humans >= 2;
+}
+
+std::string roomPhaseText(holdem::protocol::RoomPhase phase) {
+    switch (phase) {
+    case holdem::protocol::RoomPhase::Waiting: return "Waiting";
+    case holdem::protocol::RoomPhase::InHand: return "Hand in progress";
+    case holdem::protocol::RoomPhase::Settled: return "Hand settled";
+    case holdem::protocol::RoomPhase::Closed: return "Room closed";
+    }
+    return "Unknown";
+}
+
+constexpr const char* kSessionFilePath = "holdem_session.txt";
+
+void saveSavedSession() {
+    if (state.savedToken.empty()) return;
+    std::ofstream out(kSessionFilePath, std::ios::trunc);
+    if (!out) return;
+    out << "server=" << state.serverAddress << '\n';
+    out << "name=" << state.playerName << '\n';
+    out << "token=" << state.savedToken << '\n';
+}
+
+void clearSavedSession() {
+    state.savedToken.clear();
+    std::remove(kSessionFilePath);
+}
+
+void loadSavedSession() {
+    if (state.savedSessionLoaded) return;
+    state.savedSessionLoaded = true;
+    std::ifstream in(kSessionFilePath);
+    if (!in) return;
+    std::string line;
+    std::string server;
+    std::string name;
+    std::string token;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = line.substr(0, eq);
+        const std::string value = line.substr(eq + 1);
+        if (key == "server") server = value;
+        else if (key == "name") name = value;
+        else if (key == "token") token = value;
+    }
+    if (token.empty()) return;
+    state.savedToken = token;
+    if (!server.empty()) state.serverAddress = server;
+    if (!name.empty()) state.playerName = name;
+    state.onlineSelected = true;
+}
+
+void persistSessionIfNeeded(const holdem::client::RemoteView& view) {
+    if (view.sessionToken.empty()) return;
+    if (view.sessionToken == state.savedToken) return;
+    state.savedToken = view.sessionToken;
+    saveSavedSession();
+}
+
+void pollRemoteLoop();
+
+void startOnlinePolling() {
+    if (state.onlinePollRunning || !state.onlineActive) return;
+    state.onlinePollRunning = true;
+    pollRemoteLoop();
+}
+
+void pollRemoteLoop() {
+    if (!state.onlineActive) {
+        state.onlinePollRunning = false;
+        return;
+    }
+    const bool accepted = app::async::restart(
+        "holdem.online.poll",
+        [] { remote.waitForChange(std::chrono::milliseconds(100)); },
+        [](const app::async::Result<void>&) {
+            if (!state.onlineActive) {
+                state.onlinePollRunning = false;
+                return;
+            }
+            app::requestUpdate();
+            pollRemoteLoop();
+        });
+    if (!accepted) state.onlinePollRunning = false;
+}
+
+void leaveOnline(bool clearSession) {
+    state.onlineActive = false;
+    state.onlineConnecting = false;
+    state.onlineReconnectInFlight = false;
+    state.onlineShowTable = false;
+    state.onlineShownHandId = 0;
+    state.onlineIntent = 0;
+    state.onlineIntentSent = false;
+    state.onlinePollRunning = false;
+    state.onlineError.clear();
+    if (clearSession) clearSavedSession();
+    app::async::cancel("holdem.online.connect");
+    app::async::cancel("holdem.online.reconnect");
+    app::async::cancel("holdem.online.poll");
+    remote.close();
+    holdem::gui::requestPresentation(
+        holdem::gui::Presentation::Setup, kSetupWidth, kSetupHeight);
+    app::requestUpdate();
+}
+
+void scheduleOnlineReconnect() {
+    if (!state.onlineActive || state.onlineConnecting
+        || state.onlineReconnectInFlight) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now < state.nextReconnectAt) return;
+    const holdem::client::RemoteView view = remote.snapshot();
+    if (view.sessionToken.empty()) return;
+
+    std::string host;
+    std::uint16_t port = 0;
+    if (!parseServerAddress(trimmed(state.serverAddress), host, port)) return;
+
+    state.onlineReconnectInFlight = true;
+    state.nextReconnectAt = now + std::chrono::seconds(2);
+    const std::string token = view.sessionToken;
+    const bool accepted = app::async::restart(
+        "holdem.online.reconnect",
+        [host, port, token]() -> app::async::Result<void> {
+            std::string error;
+            if (!remote.connect(host, port, &error)) {
+                return app::async::failure<void>(
+                    error.empty() ? "reconnect failed" : error);
+            }
+            if (!remote.sendResume(token)) {
+                return app::async::failure<void>("failed to send resume");
+            }
+            return app::async::success();
+        },
+        [](const app::async::Result<void>& result) {
+            if (!state.onlineActive) return;
+            state.onlineReconnectInFlight = false;
+            if (!result.ok) {
+                state.onlineError = result.error;
+                state.nextReconnectAt =
+                    std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            }
+            app::requestUpdate();
+        });
+    if (!accepted) state.onlineReconnectInFlight = false;
+}
+
+void ensureOnlineProgress() {
+    if (!state.onlineActive) return;
+    const holdem::client::RemoteView view = remote.snapshot();
+    persistSessionIfNeeded(view);
+    if (view.room.has_value()) {
+        state.onlineIntent = 0;
+        state.onlineIntentSent = false;
+    }
+
+    if (view.phase == holdem::client::SessionPhase::Disconnected) {
+        if (!view.sessionToken.empty()) {
+            scheduleOnlineReconnect();
+        }
+        return;
+    }
+
+    if (!view.room.has_value() && view.lastError.has_value()) {
+        state.onlineError = view.lastError->message;
+        state.onlineIntent = 0;
+        state.onlineIntentSent = false;
+        if (view.lastError->code == holdem::protocol::ErrorCode::Unauthorized) {
+            clearSavedSession();
+        }
+    }
+
+    if (state.onlineIntent != 0 && !state.onlineIntentSent
+        && view.phase == holdem::client::SessionPhase::Lobby) {
+        state.onlineIntentSent = true;
+        bool sent = false;
+        if (state.onlineIntent == 1) {
+            holdem::protocol::RoomConfig config;
+            config.mode = state.mode == 0 ? GameMode::Standard : GameMode::ShortDeck;
+            config.maxSeats = state.playerCount;
+            config.startingChips = state.initialChips;
+            config.fillWithBots = false;
+            sent = remote.createRoom(config);
+        } else {
+            const std::string code = trimmed(state.joinCode);
+            sent = !code.empty() && remote.joinRoom(code);
+        }
+        if (!sent) {
+            state.onlineError = state.onlineIntent == 1
+                ? "Failed to send create_room."
+                : "Please enter a room code.";
+            state.onlineIntent = 0;
+            state.onlineIntentSent = false;
+        }
+    }
+}
+
+void beginOnline() {
+    if (state.onlineConnecting) return;
+    state.onlineError.clear();
+    state.onlineIntent = state.onlineCreate == 0 ? 1 : 2;
+    state.onlineIntentSent = false;
+    state.onlineShowTable = false;
+    state.onlineShownHandId = 0;
+
+    if (state.onlineActive) {
+        ensureOnlineProgress();
+        app::requestUpdate();
+        return;
+    }
+
+    std::string host;
+    std::uint16_t port = 0;
+    if (!parseServerAddress(trimmed(state.serverAddress), host, port)) {
+        state.onlineError = "Server must be HOST or HOST:PORT.";
+        return;
+    }
+
+    state.onlineActive = true;
+    state.onlineConnecting = true;
+    state.nextReconnectAt = std::chrono::steady_clock::now();
+    startOnlinePolling();
+    const std::string name =
+        state.playerName.empty() ? std::string("Player") : state.playerName;
+    const bool accepted = app::async::restart(
+        "holdem.online.connect",
+        [host, port, name]() -> app::async::Result<void> {
+            std::string error;
+            if (!remote.connect(host, port, &error)) {
+                return app::async::failure<void>(
+                    error.empty() ? "connect failed" : error);
+            }
+            if (!remote.sendHello(name)) {
+                return app::async::failure<void>("failed to send hello");
+            }
+            return app::async::success();
+        },
+        [](const app::async::Result<void>& result) {
+            if (!state.onlineActive) return;
+            state.onlineConnecting = false;
+            if (!result.ok) {
+                state.onlineError = result.error;
+                state.onlineIntent = 0;
+                state.onlineIntentSent = false;
+                remote.close();
+            }
+            app::requestUpdate();
+        });
+    if (!accepted) {
+        state.onlineConnecting = false;
+        state.onlineError = "Failed to start the connection task.";
+    }
+    app::requestUpdate();
+}
+
+void beginOnlineResume() {
+    if (state.onlineConnecting || state.savedToken.empty()) return;
+    std::string host;
+    std::uint16_t port = 0;
+    if (!parseServerAddress(trimmed(state.serverAddress), host, port)) {
+        state.onlineError = "Server must be HOST or HOST:PORT.";
+        return;
+    }
+
+    state.onlineError.clear();
+    state.onlineIntent = 0;
+    state.onlineIntentSent = false;
+    state.onlineShowTable = false;
+    state.onlineShownHandId = 0;
+    state.onlineActive = true;
+    state.onlineConnecting = true;
+    state.nextReconnectAt = std::chrono::steady_clock::now();
+    startOnlinePolling();
+    const std::string token = state.savedToken;
+    const bool accepted = app::async::restart(
+        "holdem.online.connect",
+        [host, port, token]() -> app::async::Result<void> {
+            std::string error;
+            if (!remote.connect(host, port, &error)) {
+                return app::async::failure<void>(
+                    error.empty() ? "connect failed" : error);
+            }
+            if (!remote.sendResume(token)) {
+                return app::async::failure<void>("failed to send resume");
+            }
+            return app::async::success();
+        },
+        [](const app::async::Result<void>& result) {
+            if (!state.onlineActive) return;
+            state.onlineConnecting = false;
+            if (!result.ok) {
+                state.onlineError = result.error;
+                remote.close();
+            }
+            app::requestUpdate();
+        });
+    if (!accepted) {
+        state.onlineConnecting = false;
+        state.onlineError = "Failed to start the connection task.";
+    }
+    app::requestUpdate();
+}
+
+void textAt(eui::Ui& ui, const std::string& id, const std::string& value,
+            float x, float y, float width, float height, float fontSize,
+            const eui::Color& color = kText,
+            eui::HorizontalAlign align = eui::HorizontalAlign::Left) {
+    ui.text(id)
+        .position(x, y)
         .size(width, height)
         .text(value)
         .fontSize(fontSize)
@@ -468,6 +874,7 @@ void updateAnimationSnapshot(const ControllerView& view) {
 }
 
 void scheduleBot(const ControllerView& view) {
+    if (state.onlineActive) return;
     if (view.state != ControllerState::BotThinking || state.botTaskPending) return;
 
     state.botTaskPending = true;
@@ -479,6 +886,8 @@ void scheduleBot(const ControllerView& view) {
 }
 
 void settleEndedRoundIfNeeded(const ControllerView& view) {
+    // 在线模式的结算完全由服务端完成，客户端不再调用 settleRound()。
+    if (state.onlineActive) return;
     if (!view.hasGame || view.state == ControllerState::Error
         || !view.table.roundEnded || view.table.roundSettled
         || state.autoSettlementPending) {
@@ -600,18 +1009,34 @@ float setupRowHeight(const SetupMetrics& metrics, float width) {
     return metrics.rowHeight;
 }
 
-float setupFormHeight(const SetupMetrics& metrics, float formWidth, bool includeStart) {
+bool setupShowsResume() {
+    return state.onlineSelected && !state.savedToken.empty();
+}
+
+int setupRowCount() {
+    // 第一行 Play mode 在离线和在线模式下都存在。
+    if (!state.onlineSelected) return 6;
+    // Player name、Server、Create/Join 三行始终存在；
+    // Create 模式追加 Seats/Mode/Chips，Join 模式只追加房号。
+    return state.onlineCreate == 1 ? 7 : 5;
+}
+
+float setupFormHeight(const SetupMetrics& metrics, float formWidth,
+                      bool includeStart, int rowCount) {
     const float innerWidth = std::max(0.0f, formWidth - metrics.padding * 2.0f);
     const float rowHeight = setupRowHeight(metrics, innerWidth);
     const float titleHeight = 48.0f * metrics.scale;
     const float subtitleHeight = 28.0f * metrics.scale;
     const float hintHeight = 36.0f * metrics.scale;
     const float buttonHeight = includeStart ? 52.0f * metrics.scale : 0.0f;
-    const int childCount = includeStart ? 10 : 9;
+    const float resumeHeight = setupShowsResume()
+        ? 44.0f * metrics.scale : 0.0f;
+    const int childCount = 2 + rowCount + 1 + 1
+        + (includeStart ? 1 : 0) + (setupShowsResume() ? 1 : 0);
     return metrics.padding * 2.0f
         + titleHeight + subtitleHeight
-        + rowHeight * 5.0f
-        + 1.0f + hintHeight + buttonHeight
+        + rowHeight * static_cast<float>(rowCount)
+        + 1.0f + hintHeight + buttonHeight + resumeHeight
         + metrics.gap * static_cast<float>(childCount - 1);
 }
 
@@ -632,16 +1057,22 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
         const float contentWidth = std::max(0.0f, panelWidth - metrics.padding * 2.0f);
         const float actionWidth = contentWidth * 0.22f;
         const float formWidth = std::max(0.0f, contentWidth - actionWidth - metrics.gap);
-        desiredPanelHeight = setupFormHeight(metrics, formWidth, false)
+        desiredPanelHeight = setupFormHeight(
+            metrics, formWidth, false, setupRowCount())
             + metrics.padding * 2.0f;
     } else {
-        desiredPanelHeight = setupFormHeight(metrics, panelWidth, true);
+        desiredPanelHeight = setupFormHeight(
+            metrics, panelWidth, true, setupRowCount());
     }
     const float panelHeight = std::min(availableHeight, desiredPanelHeight);
     const float panelX = std::max(0.0f, (screen.width - panelWidth) * 0.5f);
     const float panelY = std::max(0.0f, (screen.height - panelHeight) * 0.5f);
 
-    auto startGame = [] {
+    auto startAction = [] {
+        if (state.onlineSelected) {
+            beginOnline();
+            return;
+        }
         GameConfig config;
         config.playerName = state.playerName;
         config.playerCount = state.playerCount;
@@ -664,9 +1095,23 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                 const float innerWidth = std::max(0.0f, formWidth - metrics.padding * 2.0f);
                 text(formUi, "setup.title", "Bot or Fold", innerWidth,
                      48.0f * metrics.scale, metrics.titleFont);
-                text(formUi, "setup.subtitle", "Create a new poker table", innerWidth,
-                     28.0f * metrics.scale, metrics.subtitleFont, kMuted);
+                text(formUi, "setup.subtitle",
+                     state.onlineSelected ? "Play online with other people"
+                                          : "Create a new poker table",
+                     innerWidth, 28.0f * metrics.scale, metrics.subtitleFont, kMuted);
 
+                setupRow(formUi, metrics, "setup.playmode", "Play mode", innerWidth,
+                         [&](float width) {
+                    components::segmented(formUi, "setup.playmode.segmented")
+                        .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
+                        .items({"Offline", "Online"})
+                        .selected(state.onlineSelected ? 1 : 0)
+                        .onChange([](int value) {
+                            state.onlineSelected = value == 1;
+                            state.onlineError.clear();
+                            state.setupScrollOffset = 0.0f;
+                        }).build();
+                });
                 setupRow(formUi, metrics, "setup.name", "Player name", innerWidth,
                          [&](float width) {
                     components::input(formUi, "setup.name.input")
@@ -675,46 +1120,141 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         .onChange([](const std::string& value) { state.playerName = value; })
                         .build();
                 });
-                setupRow(formUi, metrics, "setup.mode", "Game mode", innerWidth,
-                         [&](float width) {
-                    components::segmented(formUi, "setup.mode.segmented")
-                        .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
-                        .items({"Standard", "Short Deck"}).selected(state.mode)
-                        .onChange([](int value) { state.mode = value; }).build();
-                });
-                setupRow(formUi, metrics, "setup.players", "Players", innerWidth,
-                         [&](float width) {
-                    components::stepper(formUi, "setup.players.stepper")
-                        .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
-                        .value(state.playerCount).min(2).max(9)
-                        .onChange([](long long value) {
-                            state.playerCount = static_cast<int>(value);
-                            state.humanPlayerIndex = std::min(
-                                state.humanPlayerIndex, state.playerCount - 1);
-                        }).build();
-                });
-                setupRow(formUi, metrics, "setup.chips", "Starting chips", innerWidth,
-                         [&](float width) {
-                    components::stepper(formUi, "setup.chips.stepper")
-                        .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
-                        .value(state.initialChips).step(50).min(50).max(5000)
-                        .onChange([](long long value) {
-                            state.initialChips = static_cast<int>(value);
-                        }).build();
-                });
-                setupRow(formUi, metrics, "setup.position", "Your position", innerWidth,
-                         [&](float width) { composePositionSelector(formUi, metrics, width); });
+
+                if (state.onlineSelected) {
+                    setupRow(formUi, metrics, "setup.net.server", "Server", innerWidth,
+                             [&](float width) {
+                        components::input(formUi, "setup.net.server.input")
+                            .size(width, metrics.controlHeight)
+                            .fontSize(metrics.controlFont)
+                            .value(state.serverAddress)
+                            .placeholder("127.0.0.1:7777")
+                            .onChange([](const std::string& value) {
+                                state.serverAddress = value;
+                            }).build();
+                    });
+                    setupRow(formUi, metrics, "setup.net.action", "Room action", innerWidth,
+                             [&](float width) {
+                        components::segmented(formUi, "setup.net.action.segmented")
+                            .size(width, metrics.controlHeight)
+                            .fontSize(metrics.controlFont)
+                            .items({"Create room", "Join room"})
+                            .selected(state.onlineCreate)
+                            .onChange([](int value) {
+                                state.onlineCreate = value;
+                                state.onlineError.clear();
+                                state.setupScrollOffset = 0.0f;
+                            }).build();
+                    });
+                    if (state.onlineCreate == 1) {
+                        setupRow(formUi, metrics, "setup.net.code", "Room code", innerWidth,
+                                 [&](float width) {
+                            components::input(formUi, "setup.net.code.input")
+                                .size(width, metrics.controlHeight)
+                                .fontSize(metrics.controlFont)
+                                .value(state.joinCode)
+                                .placeholder("ABC123")
+                                .onChange([](const std::string& value) {
+                                    state.joinCode = value;
+                                }).build();
+                        });
+                    } else {
+                        setupRow(formUi, metrics, "setup.players", "Seats", innerWidth,
+                                 [&](float width) {
+                            components::stepper(formUi, "setup.players.stepper")
+                                .size(width, metrics.controlHeight)
+                                .fontSize(metrics.controlFont)
+                                .value(state.playerCount).min(2).max(9)
+                                .onChange([](long long value) {
+                                    state.playerCount = static_cast<int>(value);
+                                }).build();
+                        });
+                        setupRow(formUi, metrics, "setup.mode", "Game mode", innerWidth,
+                                 [&](float width) {
+                            components::segmented(formUi, "setup.mode.segmented")
+                                .size(width, metrics.controlHeight)
+                                .fontSize(metrics.controlFont)
+                                .items({"Standard", "Short Deck"}).selected(state.mode)
+                                .onChange([](int value) { state.mode = value; }).build();
+                        });
+                        setupRow(formUi, metrics, "setup.chips", "Starting chips", innerWidth,
+                                 [&](float width) {
+                            components::stepper(formUi, "setup.chips.stepper")
+                                .size(width, metrics.controlHeight)
+                                .fontSize(metrics.controlFont)
+                                .value(state.initialChips).step(50).min(50).max(5000)
+                                .onChange([](long long value) {
+                                    state.initialChips = static_cast<int>(value);
+                                }).build();
+                        });
+                    }
+                } else {
+                    setupRow(formUi, metrics, "setup.mode", "Game mode", innerWidth,
+                             [&](float width) {
+                        components::segmented(formUi, "setup.mode.segmented")
+                            .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
+                            .items({"Standard", "Short Deck"}).selected(state.mode)
+                            .onChange([](int value) { state.mode = value; }).build();
+                    });
+                    setupRow(formUi, metrics, "setup.players", "Players", innerWidth,
+                             [&](float width) {
+                        components::stepper(formUi, "setup.players.stepper")
+                            .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
+                            .value(state.playerCount).min(2).max(9)
+                            .onChange([](long long value) {
+                                state.playerCount = static_cast<int>(value);
+                                state.humanPlayerIndex = std::min(
+                                    state.humanPlayerIndex, state.playerCount - 1);
+                            }).build();
+                    });
+                    setupRow(formUi, metrics, "setup.chips", "Starting chips", innerWidth,
+                             [&](float width) {
+                        components::stepper(formUi, "setup.chips.stepper")
+                            .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
+                            .value(state.initialChips).step(50).min(50).max(5000)
+                            .onChange([](long long value) {
+                                state.initialChips = static_cast<int>(value);
+                            }).build();
+                    });
+                    setupRow(formUi, metrics, "setup.position", "Your position", innerWidth,
+                             [&](float width) {
+                                 composePositionSelector(formUi, metrics, width);
+                             });
+                }
 
                 formUi.rect("setup.divider").size(innerWidth, 1.0f).color(kBorder).build();
-                text(formUi, "setup.hint",
-                     "Your position is shown by its poker name (SB, BB, UTG, CO, D).",
-                     innerWidth, 36.0f * metrics.scale, metrics.hintFont, kMuted);
+                std::string hint =
+                    "Your position is shown by its poker name (SB, BB, UTG, CO, D).";
+                eui::Color hintColor = kMuted;
+                if (state.onlineSelected) {
+                    if (!state.onlineError.empty()) {
+                        hint = state.onlineError;
+                        hintColor = kRedHover;
+                    } else if (state.onlineCreate == 1) {
+                        hint = "Enter the room code shared by the room owner.";
+                    } else {
+                        hint = "Create a room, then choose a seat and ready up.";
+                    }
+                }
+                text(formUi, "setup.hint", hint, innerWidth,
+                     36.0f * metrics.scale, metrics.hintFont, hintColor);
                 if (includeStart) {
                     components::button(formUi, "setup.start")
-                        .size(innerWidth, 52.0f * metrics.scale).text("Start game")
+                        .size(innerWidth, 52.0f * metrics.scale)
+                        .text(state.onlineSelected
+                            ? (state.onlineCreate == 1 ? "Join room" : "Create online room")
+                            : "Start game")
                         .fontSize(metrics.buttonFont).radius(7.0f)
                         .colors(kGreen, kGreenHover, kGreenPressed)
-                        .onClick(startGame).build();
+                        .onClick(startAction).build();
+                }
+                if (setupShowsResume()) {
+                    components::button(formUi, "setup.resume")
+                        .size(innerWidth, 44.0f * metrics.scale)
+                        .text("Resume saved session")
+                        .fontSize(metrics.buttonFont * 0.82f).radius(7.0f)
+                        .theme(components::theme::dark(), false)
+                        .onClick(beginOnlineResume).build();
                 }
             }).build();
     };
@@ -751,7 +1291,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                     })
                                     .content([&](eui::Ui& contentUi, float scrollWidth, float) {
                                         composeForm(contentUi, scrollWidth,
-                                            setupFormHeight(metrics, scrollWidth, false), false);
+                                            setupFormHeight(metrics, scrollWidth, false, setupRowCount()), false);
                                     }).build();
                                 ui.stack("setup.action.panel")
                                     .size(actionWidth, contentHeight)
@@ -767,10 +1307,12 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                         components::button(ui, "setup.start")
                                             .position(buttonX, buttonY)
                                             .size(buttonWidth, buttonHeight)
-                                            .text("S\nT\nA\nR\nT\n\nG\nA\nM\nE")
+                                            .text(state.onlineSelected
+                                                ? "O\nN\nL\nI\nN\nE"
+                                                : "S\nT\nA\nR\nT\n\nG\nA\nM\nE")
                                             .fontSize(metrics.buttonFont).radius(7.0f)
                                             .colors(kGreen, kGreenHover, kGreenPressed)
-                                            .onClick(startGame).build();
+                                            .onClick(startAction).build();
                                     }).build();
                             }).build();
                     } else {
@@ -782,10 +1324,291 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                             .onChange([](float value) { state.setupScrollOffset = value; })
                             .content([&](eui::Ui& contentUi, float contentWidth, float) {
                                 composeForm(contentUi, contentWidth,
-                                    setupFormHeight(metrics, contentWidth, true), true);
+                                    setupFormHeight(metrics, contentWidth, true, setupRowCount()), true);
                             }).build();
                     }
                 }).build();
+        }).build();
+}
+
+std::string onlineStatusText(const holdem::client::RemoteView& view) {
+    if (state.onlineConnecting) return "Connecting to " + state.serverAddress + "...";
+    if (!state.onlineError.empty()) return state.onlineError;
+    switch (view.phase) {
+    case holdem::client::SessionPhase::Disconnected:
+        return view.sessionToken.empty()
+            ? "Disconnected."
+            : "Connection lost. Reconnecting...";
+    case holdem::client::SessionPhase::Connecting:
+        return "Connected. Waiting for the server handshake...";
+    case holdem::client::SessionPhase::Lobby:
+        if (state.onlineIntent == 1) return "Creating room...";
+        if (state.onlineIntent == 2) return "Joining room...";
+        return "Connected.";
+    case holdem::client::SessionPhase::InRoom:
+        return "In room.";
+    case holdem::client::SessionPhase::InHand:
+        return "Hand in progress.";
+    case holdem::client::SessionPhase::Reconnecting:
+        return "Reconnecting...";
+    }
+    return "Unknown state.";
+}
+
+void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
+                          const holdem::client::RemoteView& view) {
+    const float panelWidth = std::min(560.0f, std::max(320.0f, screen.width - 48.0f));
+    const float panelHeight = 300.0f;
+    const float panelX = std::max(0.0f, (screen.width - panelWidth) * 0.5f);
+    const float panelY = std::max(0.0f, (screen.height - panelHeight) * 0.5f);
+    ui.stack("online.waiting.panel")
+        .position(panelX, panelY).size(panelWidth, panelHeight)
+        .content([&] {
+            ui.rect("online.waiting.bg").size(panelWidth, panelHeight)
+                .color(kSurface).radius(10.0f).border(1.0f, kBorder)
+                .shadow(28.0f, 0.0f, 10.0f, {0.0f, 0.0f, 0.0f, 0.34f}).build();
+            textAt(ui, "online.waiting.title", "Online", 24.0f, 24.0f,
+                   panelWidth - 48.0f, 46.0f, 30.0f, kText,
+                   eui::HorizontalAlign::Center);
+            textAt(ui, "online.waiting.status", onlineStatusText(view),
+                   32.0f, 88.0f, panelWidth - 64.0f, 58.0f, 16.0f,
+                   state.onlineError.empty() ? kMuted : kRedHover,
+                   eui::HorizontalAlign::Center);
+            textAt(ui, "online.waiting.server", state.serverAddress,
+                   32.0f, 154.0f, panelWidth - 64.0f, 26.0f, 13.0f, kMuted,
+                   eui::HorizontalAlign::Center);
+            components::button(ui, "online.waiting.back")
+                .position((panelWidth - 180.0f) * 0.5f, panelHeight - 76.0f)
+                .size(180.0f, 44.0f).text("Back to setup").radius(7.0f)
+                .theme(components::theme::dark(), false)
+                .onClick([] { leaveOnline(false); }).build();
+        }).build();
+}
+
+void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
+                       const holdem::client::RemoteView& view) {
+    ui.stack("online.root")
+        .size(screen.width, screen.height)
+        .content([&] {
+            ui.rect("online.background").size(screen.width, screen.height)
+                .color(kBackground).build();
+            if (!view.room.has_value()) {
+                composeOnlineWaiting(ui, screen, view);
+                return;
+            }
+
+            const holdem::protocol::RoomState& room = *view.room;
+            const holdem::protocol::RoomSeat* own = ownRoomSeat(view);
+            const bool seated = own != nullptr;
+            const bool ready = seated && own->ready;
+            const bool waitingPhase =
+                room.phase == holdem::protocol::RoomPhase::Waiting
+                || room.phase == holdem::protocol::RoomPhase::Settled;
+
+            const float panelWidth = std::min(
+                1180.0f, std::max(360.0f, screen.width - 32.0f));
+            const float panelHeight = std::min(
+                820.0f, std::max(420.0f, screen.height - 32.0f));
+            const float panelX = std::max(0.0f, (screen.width - panelWidth) * 0.5f);
+            const float panelY = std::max(0.0f, (screen.height - panelHeight) * 0.5f);
+            const float pad = 26.0f;
+            const float innerWidth = panelWidth - pad * 2.0f;
+
+            ui.rect("online.panel.bg").position(panelX, panelY)
+                .size(panelWidth, panelHeight).color(kSurface).radius(12.0f)
+                .border(1.0f, kBorder)
+                .shadow(30.0f, 0.0f, 12.0f, {0.0f, 0.0f, 0.0f, 0.36f}).build();
+
+            textAt(ui, "online.title", "Room " + room.roomCode,
+                   panelX + pad, panelY + pad, innerWidth, 44.0f, 30.0f, kText);
+            textAt(ui, "online.phase", roomPhaseText(room.phase),
+                   panelX + pad, panelY + pad + 44.0f, innerWidth, 24.0f, 15.0f,
+                   room.phase == holdem::protocol::RoomPhase::InHand ? kGold : kMuted);
+            textAt(ui, "online.config",
+                   std::string(room.config.mode == GameMode::ShortDeck
+                       ? "Short Deck" : "Standard")
+                       + "  |  " + std::to_string(room.config.maxSeats)
+                       + " seats  |  " + std::to_string(room.config.startingChips)
+                       + " chips",
+                   panelX + pad, panelY + pad + 66.0f, innerWidth, 24.0f, 15.0f, kMuted);
+            textAt(ui, "online.connection", onlineStatusText(view),
+                   panelX + pad, panelY + pad + 88.0f, innerWidth, 24.0f, 13.0f,
+                   (view.phase == holdem::client::SessionPhase::Disconnected
+                       || !state.onlineError.empty()) ? kRedHover : kMuted);
+
+            if (!state.onlineError.empty()
+                || view.phase == holdem::client::SessionPhase::Disconnected
+                || view.phase == holdem::client::SessionPhase::Reconnecting) {
+                ui.rect("online.banner.bg").position(panelX + pad, panelY + 112.0f)
+                    .size(innerWidth, 36.0f)
+                    .color({0.32f, 0.08f, 0.09f, 0.85f}).radius(6.0f)
+                    .border(1.0f, kRedHover).build();
+                textAt(ui, "online.banner.text", onlineStatusText(view),
+                       panelX + pad, panelY + 112.0f, innerWidth, 36.0f, 14.0f,
+                       kText, eui::HorizontalAlign::Center);
+            }
+
+            const int columns = panelWidth >= 560.0f ? 3 : 2;
+            const int seatCount = room.config.maxSeats;
+            const int rows = (seatCount + columns - 1) / columns;
+            const float gridTop = panelY + 158.0f;
+            const float gap = 12.0f;
+            const float seatWidth = (innerWidth - gap * (columns - 1))
+                / static_cast<float>(columns);
+            const float maxSeatHeight = 118.0f;
+            const float actionHeight = 62.0f;
+            const float availableSeatHeight = panelHeight - 158.0f - pad
+                - actionHeight - 18.0f;
+            const float seatHeight = std::clamp(
+                (availableSeatHeight - gap * (rows - 1)) / static_cast<float>(rows),
+                56.0f, maxSeatHeight);
+
+            std::vector<const holdem::protocol::RoomSeat*> occupants(
+                static_cast<std::size_t>(seatCount), nullptr);
+            for (const holdem::protocol::RoomSeat& seat : room.seats) {
+                if (seat.seat >= 0 && seat.seat < seatCount) {
+                    occupants[static_cast<std::size_t>(seat.seat)] = &seat;
+                }
+            }
+
+            for (int seatIndex = 0; seatIndex < seatCount; ++seatIndex) {
+                const int column = seatIndex % columns;
+                const int row = seatIndex / columns;
+                const float seatX = panelX + pad
+                    + static_cast<float>(column) * (seatWidth + gap);
+                const float seatY = gridTop
+                    + static_cast<float>(row) * (seatHeight + gap);
+                const holdem::protocol::RoomSeat* occupant =
+                    occupants[static_cast<std::size_t>(seatIndex)];
+                const bool isOwn = occupant != nullptr
+                    && occupant->playerId == view.playerId;
+                const bool ownerSeat = occupant != nullptr
+                    && occupant->playerId == room.ownerId;
+                const bool canSit = occupant == nullptr && waitingPhase
+                    && !ready;
+                const std::string id = "online.seat." + std::to_string(seatIndex);
+
+                eui::Color background = isOwn
+                    ? eui::Color{0.10f, 0.22f, 0.16f, 0.98f}
+                    : eui::Color{0.085f, 0.105f, 0.095f, 0.98f};
+                if (occupant == nullptr)
+                    background = {0.065f, 0.080f, 0.072f, 0.92f};
+                else if (!occupant->connected && !occupant->isBot)
+                    background = {0.17f, 0.085f, 0.085f, 0.92f};
+
+                ui.stack(id)
+                    .position(seatX, seatY).size(seatWidth, seatHeight)
+                    .content([&] {
+                        const eui::Color border = isOwn ? kGreenHover
+                            : (occupant != nullptr && occupant->ready ? kGreen : kBorder);
+                        ui.rect(id + ".bg").size(seatWidth, seatHeight)
+                            .color(background).radius(9.0f)
+                            .border(isOwn ? 2.0f : 1.0f, border).build();
+                        const bool compactSeat = seatHeight < 84.0f;
+                        textAt(ui, id + ".number",
+                               "Seat " + std::to_string(seatIndex),
+                               12.0f, compactSeat ? 2.0f : 6.0f,
+                               seatWidth - 24.0f, compactSeat ? 16.0f : 22.0f,
+                               compactSeat ? 11.0f : 13.0f, kMuted);
+                        textAt(ui, id + ".name",
+                               occupant == nullptr ? "Empty" : occupant->name,
+                               12.0f, compactSeat ? 16.0f : seatHeight * 0.32f,
+                               seatWidth - 24.0f, compactSeat ? 20.0f : 30.0f,
+                               compactSeat ? 15.0f : 20.0f,
+                               occupant == nullptr ? kMuted : kText);
+                        std::string badges;
+                        if (occupant != nullptr) {
+                            badges = occupant->isBot ? "BOT"
+                                : (occupant->connected ? "Online" : "Offline");
+                            badges += occupant->ready ? "  |  Ready" : "  |  Not ready";
+                            if (ownerSeat) badges += "  |  OWNER";
+                            if (isOwn) badges += "  |  You";
+                        } else if (canSit) {
+                            badges = "Click to sit down";
+                        }
+                        textAt(ui, id + ".badges", badges, 12.0f,
+                               seatHeight - (compactSeat ? 18.0f : 28.0f),
+                               seatWidth - 24.0f, compactSeat ? 16.0f : 22.0f,
+                               compactSeat ? 11.0f : 13.0f,
+                               occupant != nullptr && occupant->ready
+                                   ? kGreenHover : kMuted);
+                        if (canSit) {
+                            ui.rect(id + ".hit").size(seatWidth, seatHeight)
+                                .color({0.0f, 0.0f, 0.0f, 0.0f}).zIndex(10)
+                                .interactive()
+                                .onClick([seatIndex] { remote.sit(seatIndex); })
+                                .build();
+                        }
+                    }).build();
+            }
+
+            const float actionY = panelY + panelHeight - pad - actionHeight;
+            float actionX = panelX + pad;
+            const auto addAction = [&](const std::string& id,
+                                       const std::string& label,
+                                       float width,
+                                       const eui::Color& normal,
+                                       const eui::Color& hover,
+                                       const eui::Color& pressed,
+                                       const std::function<void()>& callback,
+                                       bool enabled = true) {
+                components::button(ui, id)
+                    .position(actionX, actionY).size(width, 48.0f)
+                    .text(label).radius(7.0f).fontSize(15.0f)
+                    .colors(normal, hover, pressed).disabled(!enabled)
+                    .onClick(callback).build();
+                actionX += width + 10.0f;
+            };
+
+            if (seated && waitingPhase) {
+                addAction("online.action.stand", "Stand", 110.0f,
+                          kSurfaceRaised, kBorder, kSurface,
+                          [] { remote.stand(); });
+                if (!ready) {
+                    addAction("online.action.ready", "Ready", 120.0f,
+                              kGreen, kGreenHover, kGreenPressed,
+                              [] { remote.setReady(true); });
+                } else {
+                    addAction("online.action.unready", "Unready", 130.0f,
+                              kGold, kGoldHover, kGoldPressed,
+                              [] { remote.setReady(false); });
+                }
+            }
+            const bool canStartHand = roomCanStart(room);
+            if (isRoomOwner(view)
+                && room.phase == holdem::protocol::RoomPhase::Waiting) {
+                addAction("online.action.start", "Start game", 150.0f,
+                          kGreen, kGreenHover, kGreenPressed,
+                          [] { remote.startGame(); }, canStartHand);
+            }
+            if (isRoomOwner(view)
+                && room.phase == holdem::protocol::RoomPhase::Settled) {
+                addAction("online.action.next", "Next hand", 140.0f,
+                          kGreen, kGreenHover, kGreenPressed,
+                          [] { remote.nextHand(); }, canStartHand);
+            }
+            if (view.table.has_value()) {
+                addAction("online.action.table", "View table", 140.0f,
+                          kGold, kGoldHover, kGoldPressed,
+                          [] {
+                              state.onlineShowTable = true;
+                              app::requestUpdate();
+                          });
+            }
+            const float leaveX = panelX + panelWidth - pad - 110.0f;
+            if (actionX <= panelX + pad + 1.0f) {
+                textAt(ui, "online.action.hint",
+                       seated ? "Waiting for the room owner."
+                              : "Choose an empty seat to sit down.",
+                       actionX, actionY,
+                       std::max(0.0f, leaveX - actionX - 10.0f),
+                       48.0f, 15.0f, kMuted);
+            }
+            components::button(ui, "online.action.leave")
+                .position(leaveX, actionY).size(110.0f, 48.0f)
+                .text("Leave").radius(7.0f).fontSize(15.0f)
+                .colors(kRed, kRedHover, kRedPressed)
+                .onClick([] { leaveOnline(true); }).build();
         }).build();
 }
 
@@ -826,7 +1649,8 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
             const CardSnapshot* second = player.cards.size() < 2 ? nullptr : &player.cards[1];
             // Fold 后保留稳定卡牌容器但隐藏所有层；摊牌时牌面层会从该
             // 隐藏状态翻转出现。ID 采用 seat.<n>.cards.<n> 的固定层级。
-            const bool suppressCards = player.folded && !showCards;
+            // 本人即使已弃牌也继续显示底牌，只对对手隐藏弃牌。
+            const bool suppressCards = player.folded && !player.human;
             composeCard(ui, id + ".cards.0", first, cardX, cardY,
                         cardWidth, cardHeight, true, suppressCards,
                         static_cast<float>(player.index) * 0.018f);
@@ -1200,7 +2024,8 @@ void composeTableStage(eui::Ui& ui, const ControllerView& view,
                     2.0f, height - seatHeight - 2.0f);
                 composeSeat(ui, player, player.index == view.table.dealerIndex,
                             isRoundWinner(view.roundResult, player.index),
-                            view.table.roundSettled && !player.folded,
+                            view.table.roundSettled
+                                && (player.human || !player.folded),
                             view.state == ControllerState::BotThinking
                                 && player.active && !player.human,
                             seatX, seatY, seatWidth, seatHeight);
@@ -1382,14 +2207,14 @@ void humanActions(eui::Ui& ui, const ControllerView& view, float width) {
             components::button(ui, "game.action.fold")
                 .size(100.0f, 44.0f).text("Fold").radius(6.0f)
                 .colors(kRed, kRedHover, kRedPressed).disabled(!canFold)
-                .onClick([] { controller.submitHumanAction({FOLD, 0}); }).build();
+                .onClick([] { activeFrontend().submitHumanAction({FOLD, 0}); }).build();
             components::button(ui, "game.action.call")
                 .size(145.0f, 44.0f)
                 .text(decision.chipsToCall == 0
                     ? "Check" : "Call " + std::to_string(decision.chipsToCall))
                 .radius(6.0f).colors(kGreen, kGreenHover, kGreenPressed)
                 .disabled(!canCall)
-                .onClick([] { controller.submitHumanAction({CALL, 0}); }).build();
+                .onClick([] { activeFrontend().submitHumanAction({CALL, 0}); }).build();
             composeRaiseSlider(ui, decision, canRaise, raiseControlWidth);
             components::button(ui, "game.action.raise")
                 .size(145.0f, 44.0f)
@@ -1397,11 +2222,16 @@ void humanActions(eui::Ui& ui, const ControllerView& view, float width) {
                     ? "All-in" : "Raise " + std::to_string(state.raiseAmount))
                 .radius(6.0f).colors(kGold, kGoldHover, kGoldPressed)
                 .disabled(!canRaise)
-                .onClick([] { controller.submitHumanAction({RAISE, state.raiseAmount}); }).build();
+                .onClick([] { activeFrontend().submitHumanAction({RAISE, state.raiseAmount}); }).build();
         }).build();
 }
 
 void returnToSetup() {
+    if (state.onlineActive) {
+        state.onlineShowTable = false;
+        app::requestUpdate();
+        return;
+    }
     controller.returnToSetup();
     state.botTaskPending = false;
     holdem::gui::requestPresentation(
@@ -1411,7 +2241,7 @@ void returnToSetup() {
 }
 
 void nextRound() {
-    if (controller.nextRound()) {
+    if (activeFrontend().nextRound()) {
         state.decisionPlayer = -1;
     }
 }
@@ -1419,6 +2249,41 @@ void nextRound() {
 void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
     const float nextX = std::clamp(width * 0.32f, 110.0f, width - 180.0f);
     const float resultX = std::min(width - 220.0f, nextX + 190.0f);
+    if (state.onlineActive) {
+        const holdem::client::RemoteView remoteView = remote.snapshot();
+        const bool owner = isRoomOwner(remoteView);
+        const bool canNext = owner && remoteView.room.has_value()
+            && remoteView.room->phase == holdem::protocol::RoomPhase::Settled
+            && roomCanStart(*remoteView.room);
+        ui.stack("game.round.actions")
+            .size(width, 48.0f)
+            .content([&] {
+                if (canNext) {
+                    components::button(ui, "game.round.next")
+                        .position(nextX, 0.0f)
+                        .size(180.0f, 44.0f).text("Next hand").radius(6.0f)
+                        .colors(kGreen, kGreenHover, kGreenPressed)
+                        .onClick([] { remote.nextHand(); }).build();
+                }
+                components::button(ui, "game.round.room")
+                    .position(resultX, 0.0f)
+                    .size(160.0f, 44.0f).text("Room").radius(6.0f)
+                    .theme(components::theme::dark(), false)
+                    .onClick([] {
+                        state.onlineShowTable = false;
+                        app::requestUpdate();
+                    }).build();
+                ui.text("game.round.done")
+                    .position(std::max(0.0f, resultX - 250.0f), 0.0f)
+                    .size(240.0f, 44.0f)
+                    .text(canNext ? "Result shown on table"
+                                  : "Waiting for the next hand...")
+                    .fontSize(14.0f).lineHeight(18.0f).color(kGreenHover)
+                    .verticalAlign(eui::VerticalAlign::Center).build();
+            }).build();
+        return;
+    }
+
     ui.stack("game.round.actions")
         .size(width, 48.0f)
         .content([&] {
@@ -1525,19 +2390,36 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                                          40.0f, 32.0f);
                                     components::button(ui, "game.header.setup")
                                         .position(0.0f, 42.0f)
-                                        .size(170.0f, 40.0f).text("Table setup").radius(6.0f)
+                                        .size(170.0f, 40.0f)
+                                        .text(state.onlineActive ? "Room" : "Table setup")
+                                        .radius(6.0f)
                                         .theme(components::theme::dark(), false)
                                         .onClick(returnToSetup).build();
                                 }).build();
-                            const std::string status = view.state == ControllerState::BotThinking
-                                ? "Bot is thinking..." : view.state == ControllerState::WaitingForHuman
-                                ? "Your turn" : view.table.roundSettled ? "Result ready" : "Round complete";
+                            const std::string status =
+                                view.state == ControllerState::WaitingForHuman
+                                ? "Your turn"
+                                : view.state == ControllerState::RoundFinished
+                                ? "Result ready"
+                                : state.onlineActive
+                                ? "Waiting for other players..."
+                                : (view.state == ControllerState::BotThinking
+                                    ? "Bot is thinking..." : "Round complete");
                             text(ui, "game.street", view.table.state + "  -  " + status,
                                  innerWidth * 0.36f, 44.0f, 24.0f,
-                                 view.state == ControllerState::BotThinking ? kGold : kMuted,
+                                 (view.state == ControllerState::BotThinking
+                                     && !state.onlineActive) ? kGold : kMuted,
                                  eui::HorizontalAlign::Center);
-                            text(ui, "game.mode",
-                                 view.config.mode == GameMode::Standard ? "STANDARD" : "SHORT DECK",
+                            const holdem::client::RemoteView remoteView =
+                                state.onlineActive ? remote.snapshot()
+                                                   : holdem::client::RemoteView{};
+                            const std::string modeText = state.onlineActive
+                                ? (remoteView.roomCode.empty()
+                                    ? "ONLINE"
+                                    : "ROOM " + remoteView.roomCode)
+                                : (view.config.mode == GameMode::Standard
+                                    ? "STANDARD" : "SHORT DECK");
+                            text(ui, "game.mode", modeText,
                                  innerWidth * 0.32f, 44.0f, 24.0f, kMuted,
                                  eui::HorizontalAlign::Right);
                         }).build();
@@ -1554,13 +2436,44 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                             else if (view.state == ControllerState::RoundFinished)
                                 roundActions(ui, view, innerWidth);
                             else
-                                text(ui, "game.bot.wait", "Calculating the next action...", innerWidth,
-                                     48.0f, 16.0f, kMuted, eui::HorizontalAlign::Center);
+                                text(ui, "game.bot.wait",
+                                     state.onlineActive
+                                         ? "Waiting for other players..."
+                                         : "Calculating the next action...",
+                                     innerWidth, 48.0f, 16.0f, kMuted,
+                                     eui::HorizontalAlign::Center);
                         }).build();
                 }).build();
         }).build();
 
     scheduleBot(view);
+}
+
+void composeOnlineStatusOverlay(eui::Ui& ui, const eui::Screen& screen) {
+    if (!state.onlineActive) return;
+    const holdem::client::RemoteView view = remote.snapshot();
+    std::string message;
+    if (view.phase == holdem::client::SessionPhase::Disconnected) {
+        message = view.sessionToken.empty()
+            ? "Disconnected from the server."
+            : "Connection lost. Reconnecting...";
+    } else if (view.phase == holdem::client::SessionPhase::Reconnecting) {
+        message = "Reconnecting...";
+    }
+    if (message.empty()) return;
+
+    const float width = std::min(screen.width - 32.0f, 460.0f);
+    const float x = (screen.width - width) * 0.5f;
+    ui.stack("online.status.overlay")
+        .position(x, 18.0f).size(width, 44.0f).zIndex(600)
+        .content([&] {
+            ui.rect("online.status.bg").size(width, 44.0f)
+                .color({0.30f, 0.075f, 0.085f, 0.94f}).radius(8.0f)
+                .border(1.0f, kRedHover).build();
+            textAt(ui, "online.status.text", message, 0.0f, 0.0f,
+                   width, 44.0f, 15.0f, kText,
+                   eui::HorizontalAlign::Center);
+        }).build();
 }
 
 void composeError(eui::Ui& ui, const eui::Screen& screen, const ControllerView& view) {
@@ -1589,7 +2502,7 @@ void composeError(eui::Ui& ui, const eui::Screen& screen, const ControllerView& 
                             components::button(ui, "error.dismiss")
                                 .size(150.0f, 40.0f).text("Dismiss").radius(6.0f)
                                 .colors(kRed, kRedHover, kRedPressed)
-                                .onClick([] { controller.dismissError(); }).build();
+                                .onClick([] { activeFrontend().dismissError(); }).build();
                         }).build();
                 }).build();
         }).build();
@@ -1609,13 +2522,40 @@ const DslAppConfig& dslAppConfig() {
 }
 
 void compose(eui::Ui& ui, const eui::Screen& screen) {
-    ControllerView view = controller.view();
-    settleEndedRoundIfNeeded(view);
-    view = controller.view();
+    loadSavedSession();
+    if (state.onlineActive) ensureOnlineProgress();
+
+    ControllerView view = activeFrontend().view();
+    if (!state.onlineActive) {
+        settleEndedRoundIfNeeded(view);
+        view = activeFrontend().view();
+    }
     updateAnimationSnapshot(view);
     requestFullPaintForViewTransition(view);
-    if (view.hasGame) composeGame(ui, screen, view);
-    else composeSetup(ui, screen);
+
+    if (state.onlineActive) {
+        const holdem::client::RemoteView remoteView = remote.snapshot();
+        const bool inHand = remoteView.room.has_value()
+            && remoteView.room->phase == holdem::protocol::RoomPhase::InHand;
+        const bool settled = remoteView.room.has_value()
+            && remoteView.room->phase == holdem::protocol::RoomPhase::Settled;
+        const std::uint64_t handId = remoteView.table.has_value()
+            ? remoteView.table->meta.handId : 0;
+        if (inHand && handId != 0 && handId != state.onlineShownHandId) {
+            // 新的一手开始时自动切回牌桌；同一手内允许玩家回到房间页。
+            state.onlineShownHandId = handId;
+            state.onlineShowTable = true;
+        }
+        const bool showTable = remoteView.table.has_value()
+            && state.onlineShowTable && (inHand || settled);
+        if (showTable) composeGame(ui, screen, view);
+        else composeOnlineRoom(ui, screen, remoteView);
+    } else if (view.hasGame) {
+        composeGame(ui, screen, view);
+    } else {
+        composeSetup(ui, screen);
+    }
+    composeOnlineStatusOverlay(ui, screen);
     composeError(ui, screen, view);
 }
 
