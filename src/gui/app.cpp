@@ -919,20 +919,28 @@ struct SetupMetrics {
     float buttonFont = 18.0f;
 };
 
-SetupMetrics setupMetrics(const eui::Screen& screen) {
+SetupMetrics setupMetrics(const eui::Screen& screen, bool twoColumns,
+                          bool hasResume) {
     const float minimumDimension = std::min(screen.width, screen.height);
+    const float baseScale = std::clamp(minimumDimension / 600.0f, 0.92f, 1.22f);
+    // 设置页的主要约束是窗口高度：窗口较矮时按比例压缩行高、间距和字号，
+    // 保证所有字段与操作按钮都能一次显示完整，而不是依赖滚动或裁切。
+    // 宽屏矮窗口使用双栏表单后，纵向压力减半，因此允许更大的字号。
+    const float heightBudget = screen.height + (twoColumns ? 300.0f : 0.0f)
+        - (hasResume ? 44.0f : 0.0f);
+    const float heightFactor = std::clamp(heightBudget / 900.0f, 0.55f, 1.0f);
     SetupMetrics metrics;
-    metrics.scale = std::clamp(minimumDimension / 600.0f, 0.92f, 1.22f);
-    metrics.padding = std::clamp(20.0f * metrics.scale, 18.0f, 26.0f);
-    metrics.gap = std::clamp(10.0f * metrics.scale, 9.0f, 13.0f);
-    metrics.rowHeight = std::clamp(52.0f * metrics.scale, 49.0f, 64.0f);
-    metrics.controlHeight = std::clamp(48.0f * metrics.scale, 45.0f, 60.0f);
-    metrics.labelFont = std::clamp(20.0f * metrics.scale, 19.0f, 26.0f);
-    metrics.controlFont = std::clamp(21.0f * metrics.scale, 20.0f, 27.0f);
-    metrics.titleFont = std::clamp(40.0f * metrics.scale, 38.0f, 50.0f);
-    metrics.subtitleFont = std::clamp(20.0f * metrics.scale, 19.0f, 25.0f);
-    metrics.hintFont = std::clamp(17.0f * metrics.scale, 16.0f, 22.0f);
-    metrics.buttonFont = std::clamp(22.0f * metrics.scale, 21.0f, 28.0f);
+    metrics.scale = std::clamp(baseScale * heightFactor, 0.50f, 1.22f);
+    metrics.padding = std::clamp(20.0f * metrics.scale, 9.0f, 26.0f);
+    metrics.gap = std::clamp(10.0f * metrics.scale, 4.0f, 13.0f);
+    metrics.rowHeight = std::clamp(52.0f * metrics.scale, 32.0f, 64.0f);
+    metrics.controlHeight = std::clamp(48.0f * metrics.scale, 29.0f, 60.0f);
+    metrics.labelFont = std::clamp(20.0f * metrics.scale, 11.0f, 26.0f);
+    metrics.controlFont = std::clamp(21.0f * metrics.scale, 12.0f, 27.0f);
+    metrics.titleFont = std::clamp(40.0f * metrics.scale, 22.0f, 50.0f);
+    metrics.subtitleFont = std::clamp(20.0f * metrics.scale, 11.0f, 25.0f);
+    metrics.hintFont = std::clamp(17.0f * metrics.scale, 9.0f, 22.0f);
+    metrics.buttonFont = std::clamp(22.0f * metrics.scale, 12.0f, 28.0f);
     return metrics;
 }
 
@@ -1009,6 +1017,12 @@ float setupRowHeight(const SetupMetrics& metrics, float width) {
     return metrics.rowHeight;
 }
 
+bool setupUsesTwoColumns(const eui::Screen& screen) {
+    return screen.width >= 1100.0f
+        && screen.width >= screen.height * 1.35f
+        && screen.height < 660.0f;
+}
+
 bool setupShowsResume() {
     return state.onlineSelected && !state.savedToken.empty();
 }
@@ -1018,33 +1032,40 @@ int setupRowCount() {
     if (!state.onlineSelected) return 6;
     // Player name、Server、Create/Join 三行始终存在；
     // Create 模式追加 Seats/Mode/Chips，Join 模式只追加房号。
-    return state.onlineCreate == 1 ? 7 : 5;
+    return state.onlineCreate == 1 ? 5 : 7;
 }
 
 float setupFormHeight(const SetupMetrics& metrics, float formWidth,
-                      bool includeStart, int rowCount) {
+                      bool includeStart, int rowCount, bool twoColumns) {
     const float innerWidth = std::max(0.0f, formWidth - metrics.padding * 2.0f);
-    const float rowHeight = setupRowHeight(metrics, innerWidth);
+    const int rowLines = twoColumns ? (rowCount + 1) / 2 : rowCount;
+    const float rowWidth = twoColumns
+        ? std::max(0.0f, (innerWidth - metrics.gap) * 0.5f) : innerWidth;
+    const float rowHeight = setupRowHeight(metrics, rowWidth);
     const float titleHeight = 48.0f * metrics.scale;
     const float subtitleHeight = 28.0f * metrics.scale;
     const float hintHeight = 36.0f * metrics.scale;
     const float buttonHeight = includeStart ? 52.0f * metrics.scale : 0.0f;
     const float resumeHeight = setupShowsResume()
         ? 44.0f * metrics.scale : 0.0f;
-    const int childCount = 2 + rowCount + 1 + 1
+    const float rowBlockHeight = rowHeight * static_cast<float>(rowLines)
+        + metrics.gap * static_cast<float>(std::max(0, rowLines - 1));
+    const int outerChildren = 2 + 1 + 1 + 1
         + (includeStart ? 1 : 0) + (setupShowsResume() ? 1 : 0);
     return metrics.padding * 2.0f
-        + titleHeight + subtitleHeight
-        + rowHeight * static_cast<float>(rowCount)
+        + titleHeight + subtitleHeight + rowBlockHeight
         + 1.0f + hintHeight + buttonHeight + resumeHeight
-        + metrics.gap * static_cast<float>(childCount - 1);
+        + metrics.gap * static_cast<float>(outerChildren - 1)
+        + 8.0f;
 }
 
 void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
-    const SetupMetrics metrics = setupMetrics(screen);
     // A merely non-portrait window is not wide enough for two columns once
     // controls and fonts are enlarged. Near-square windows use portrait flow.
     const bool landscape = screen.width >= screen.height * 1.35f;
+    const bool twoColumns = setupUsesTwoColumns(screen);
+    const bool showResume = setupShowsResume();
+    const SetupMetrics metrics = setupMetrics(screen, twoColumns, showResume);
     const float viewportMargin = std::clamp(12.0f * metrics.scale, 10.0f, 16.0f);
     const float availableWidth = std::max(0.0f, screen.width - viewportMargin * 2.0f);
     const float availableHeight = std::max(0.0f, screen.height - viewportMargin * 2.0f);
@@ -1058,16 +1079,16 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
         const float actionWidth = contentWidth * 0.22f;
         const float formWidth = std::max(0.0f, contentWidth - actionWidth - metrics.gap);
         desiredPanelHeight = setupFormHeight(
-            metrics, formWidth, false, setupRowCount())
+            metrics, formWidth, false, setupRowCount(), twoColumns)
             + metrics.padding * 2.0f;
     } else {
         desiredPanelHeight = setupFormHeight(
-            metrics, panelWidth, true, setupRowCount());
+            metrics, panelWidth, true, setupRowCount(), twoColumns);
     }
-    const float panelHeight = std::min(availableHeight, desiredPanelHeight);
+    // 预留 2px 余量，避免内容高度与滚动视口恰好相等时出现无意义的滚动条。
+    const float panelHeight = std::min(availableHeight, desiredPanelHeight + 2.0f);
     const float panelX = std::max(0.0f, (screen.width - panelWidth) * 0.5f);
     const float panelY = std::max(0.0f, (screen.height - panelHeight) * 0.5f);
-
     auto startAction = [] {
         if (state.onlineSelected) {
             beginOnline();
@@ -1100,126 +1121,201 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                           : "Create a new poker table",
                      innerWidth, 28.0f * metrics.scale, metrics.subtitleFont, kMuted);
 
-                setupRow(formUi, metrics, "setup.playmode", "Play mode", innerWidth,
-                         [&](float width) {
-                    components::segmented(formUi, "setup.playmode.segmented")
-                        .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
-                        .items({"Offline", "Online"})
-                        .selected(state.onlineSelected ? 1 : 0)
-                        .onChange([](int value) {
-                            state.onlineSelected = value == 1;
-                            state.onlineError.clear();
-                            state.setupScrollOffset = 0.0f;
-                        }).build();
-                });
-                setupRow(formUi, metrics, "setup.name", "Player name", innerWidth,
-                         [&](float width) {
-                    components::input(formUi, "setup.name.input")
-                        .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
-                        .value(state.playerName).placeholder("Player")
-                        .onChange([](const std::string& value) { state.playerName = value; })
-                        .build();
-                });
-
-                if (state.onlineSelected) {
-                    setupRow(formUi, metrics, "setup.net.server", "Server", innerWidth,
-                             [&](float width) {
-                        components::input(formUi, "setup.net.server.input")
-                            .size(width, metrics.controlHeight)
+                using SetupRowFn = std::function<void(eui::Ui&, float)>;
+                std::vector<SetupRowFn> rows;
+                rows.push_back([&](eui::Ui& rowUi, float width) {
+                    setupRow(rowUi, metrics, "setup.playmode", "Play mode", width,
+                             [&](float controlWidth) {
+                        components::segmented(rowUi, "setup.playmode.segmented")
+                            .size(controlWidth, metrics.controlHeight)
                             .fontSize(metrics.controlFont)
-                            .value(state.serverAddress)
-                            .placeholder("127.0.0.1:7777")
-                            .onChange([](const std::string& value) {
-                                state.serverAddress = value;
-                            }).build();
-                    });
-                    setupRow(formUi, metrics, "setup.net.action", "Room action", innerWidth,
-                             [&](float width) {
-                        components::segmented(formUi, "setup.net.action.segmented")
-                            .size(width, metrics.controlHeight)
-                            .fontSize(metrics.controlFont)
-                            .items({"Create room", "Join room"})
-                            .selected(state.onlineCreate)
+                            .items({"Offline", "Online"})
+                            .selected(state.onlineSelected ? 1 : 0)
                             .onChange([](int value) {
-                                state.onlineCreate = value;
+                                state.onlineSelected = value == 1;
                                 state.onlineError.clear();
                                 state.setupScrollOffset = 0.0f;
                             }).build();
                     });
-                    if (state.onlineCreate == 1) {
-                        setupRow(formUi, metrics, "setup.net.code", "Room code", innerWidth,
-                                 [&](float width) {
-                            components::input(formUi, "setup.net.code.input")
-                                .size(width, metrics.controlHeight)
+                });
+                rows.push_back([&](eui::Ui& rowUi, float width) {
+                    setupRow(rowUi, metrics, "setup.name", "Player name", width,
+                             [&](float controlWidth) {
+                        components::input(rowUi, "setup.name.input")
+                            .size(controlWidth, metrics.controlHeight)
+                            .fontSize(metrics.controlFont)
+                            .value(state.playerName).placeholder("Player")
+                            .onChange([](const std::string& value) {
+                                state.playerName = value;
+                            }).build();
+                    });
+                });
+
+                if (state.onlineSelected) {
+                    rows.push_back([&](eui::Ui& rowUi, float width) {
+                        setupRow(rowUi, metrics, "setup.net.server", "Server", width,
+                                 [&](float controlWidth) {
+                            components::input(rowUi, "setup.net.server.input")
+                                .size(controlWidth, metrics.controlHeight)
                                 .fontSize(metrics.controlFont)
-                                .value(state.joinCode)
-                                .placeholder("ABC123")
+                                .value(state.serverAddress)
+                                .placeholder("127.0.0.1:7777")
                                 .onChange([](const std::string& value) {
-                                    state.joinCode = value;
+                                    state.serverAddress = value;
                                 }).build();
                         });
+                    });
+                    rows.push_back([&](eui::Ui& rowUi, float width) {
+                        setupRow(rowUi, metrics, "setup.net.action", "Room action", width,
+                                 [&](float controlWidth) {
+                            components::segmented(rowUi, "setup.net.action.segmented")
+                                .size(controlWidth, metrics.controlHeight)
+                                .fontSize(metrics.controlFont)
+                                .items({"Create room", "Join room"})
+                                .selected(state.onlineCreate)
+                                .onChange([](int value) {
+                                    state.onlineCreate = value;
+                                    state.onlineError.clear();
+                                    state.setupScrollOffset = 0.0f;
+                                }).build();
+                        });
+                    });
+                    if (state.onlineCreate == 1) {
+                        rows.push_back([&](eui::Ui& rowUi, float width) {
+                            setupRow(rowUi, metrics, "setup.net.code", "Room code", width,
+                                     [&](float controlWidth) {
+                                components::input(rowUi, "setup.net.code.input")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .value(state.joinCode)
+                                    .placeholder("ABC123")
+                                    .onChange([](const std::string& value) {
+                                        state.joinCode = value;
+                                    }).build();
+                            });
+                        });
                     } else {
-                        setupRow(formUi, metrics, "setup.players", "Seats", innerWidth,
-                                 [&](float width) {
-                            components::stepper(formUi, "setup.players.stepper")
-                                .size(width, metrics.controlHeight)
+                        rows.push_back([&](eui::Ui& rowUi, float width) {
+                            setupRow(rowUi, metrics, "setup.players", "Seats", width,
+                                     [&](float controlWidth) {
+                                components::stepper(rowUi, "setup.players.stepper")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .value(state.playerCount).min(2).max(9)
+                                    .onChange([](long long value) {
+                                        state.playerCount = static_cast<int>(value);
+                                    }).build();
+                            });
+                        });
+                        rows.push_back([&](eui::Ui& rowUi, float width) {
+                            setupRow(rowUi, metrics, "setup.mode", "Game mode", width,
+                                     [&](float controlWidth) {
+                                components::segmented(rowUi, "setup.mode.segmented")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .items({"Standard", "Short Deck"})
+                                    .selected(state.mode)
+                                    .onChange([](int value) {
+                                        state.mode = value;
+                                    }).build();
+                            });
+                        });
+                        rows.push_back([&](eui::Ui& rowUi, float width) {
+                            setupRow(rowUi, metrics, "setup.chips", "Starting chips", width,
+                                     [&](float controlWidth) {
+                                components::stepper(rowUi, "setup.chips.stepper")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .value(state.initialChips).step(50).min(50).max(5000)
+                                    .onChange([](long long value) {
+                                        state.initialChips = static_cast<int>(value);
+                                    }).build();
+                            });
+                        });
+                    }
+                } else {
+                    rows.push_back([&](eui::Ui& rowUi, float width) {
+                        setupRow(rowUi, metrics, "setup.mode", "Game mode", width,
+                                 [&](float controlWidth) {
+                            components::segmented(rowUi, "setup.mode.segmented")
+                                .size(controlWidth, metrics.controlHeight)
+                                .fontSize(metrics.controlFont)
+                                .items({"Standard", "Short Deck"})
+                                .selected(state.mode)
+                                .onChange([](int value) {
+                                    state.mode = value;
+                                }).build();
+                        });
+                    });
+                    rows.push_back([&](eui::Ui& rowUi, float width) {
+                        setupRow(rowUi, metrics, "setup.players", "Players", width,
+                                 [&](float controlWidth) {
+                            components::stepper(rowUi, "setup.players.stepper")
+                                .size(controlWidth, metrics.controlHeight)
                                 .fontSize(metrics.controlFont)
                                 .value(state.playerCount).min(2).max(9)
                                 .onChange([](long long value) {
                                     state.playerCount = static_cast<int>(value);
+                                    state.humanPlayerIndex = std::min(
+                                        state.humanPlayerIndex,
+                                        state.playerCount - 1);
                                 }).build();
                         });
-                        setupRow(formUi, metrics, "setup.mode", "Game mode", innerWidth,
-                                 [&](float width) {
-                            components::segmented(formUi, "setup.mode.segmented")
-                                .size(width, metrics.controlHeight)
-                                .fontSize(metrics.controlFont)
-                                .items({"Standard", "Short Deck"}).selected(state.mode)
-                                .onChange([](int value) { state.mode = value; }).build();
-                        });
-                        setupRow(formUi, metrics, "setup.chips", "Starting chips", innerWidth,
-                                 [&](float width) {
-                            components::stepper(formUi, "setup.chips.stepper")
-                                .size(width, metrics.controlHeight)
+                    });
+                    rows.push_back([&](eui::Ui& rowUi, float width) {
+                        setupRow(rowUi, metrics, "setup.chips", "Starting chips", width,
+                                 [&](float controlWidth) {
+                            components::stepper(rowUi, "setup.chips.stepper")
+                                .size(controlWidth, metrics.controlHeight)
                                 .fontSize(metrics.controlFont)
                                 .value(state.initialChips).step(50).min(50).max(5000)
                                 .onChange([](long long value) {
                                     state.initialChips = static_cast<int>(value);
                                 }).build();
                         });
-                    }
+                    });
+                    rows.push_back([&](eui::Ui& rowUi, float width) {
+                        setupRow(rowUi, metrics, "setup.position", "Your position", width,
+                                 [&](float controlWidth) {
+                            composePositionSelector(rowUi, metrics, controlWidth);
+                        });
+                    });
+                }
+
+                if (twoColumns) {
+                    const int rowCount = static_cast<int>(rows.size());
+                    const int rowsPerColumn = (rowCount + 1) / 2;
+                    const float columnWidth = std::max(
+                        0.0f, (innerWidth - metrics.gap) * 0.5f);
+                    const float rowHeight = setupRowHeight(metrics, columnWidth);
+                    const float rowBlockHeight = rowHeight
+                            * static_cast<float>(rowsPerColumn)
+                        + metrics.gap * static_cast<float>(
+                            std::max(0, rowsPerColumn - 1));
+                    formUi.row("setup.rowblock")
+                        .size(innerWidth, rowBlockHeight)
+                        .gap(metrics.gap)
+                        .content([&] {
+                            for (int column = 0; column < 2; ++column) {
+                                const int begin = column * rowsPerColumn;
+                                const int end = std::min(
+                                    begin + rowsPerColumn, rowCount);
+                                formUi.column(
+                                        "setup.column." + std::to_string(column))
+                                    .size(columnWidth, rowBlockHeight)
+                                    .gap(metrics.gap)
+                                    .content([&, begin, end] {
+                                        for (int i = begin; i < end; ++i) {
+                                            rows[static_cast<std::size_t>(i)](
+                                                formUi, columnWidth);
+                                        }
+                                    }).build();
+                            }
+                        }).build();
                 } else {
-                    setupRow(formUi, metrics, "setup.mode", "Game mode", innerWidth,
-                             [&](float width) {
-                        components::segmented(formUi, "setup.mode.segmented")
-                            .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
-                            .items({"Standard", "Short Deck"}).selected(state.mode)
-                            .onChange([](int value) { state.mode = value; }).build();
-                    });
-                    setupRow(formUi, metrics, "setup.players", "Players", innerWidth,
-                             [&](float width) {
-                        components::stepper(formUi, "setup.players.stepper")
-                            .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
-                            .value(state.playerCount).min(2).max(9)
-                            .onChange([](long long value) {
-                                state.playerCount = static_cast<int>(value);
-                                state.humanPlayerIndex = std::min(
-                                    state.humanPlayerIndex, state.playerCount - 1);
-                            }).build();
-                    });
-                    setupRow(formUi, metrics, "setup.chips", "Starting chips", innerWidth,
-                             [&](float width) {
-                        components::stepper(formUi, "setup.chips.stepper")
-                            .size(width, metrics.controlHeight).fontSize(metrics.controlFont)
-                            .value(state.initialChips).step(50).min(50).max(5000)
-                            .onChange([](long long value) {
-                                state.initialChips = static_cast<int>(value);
-                            }).build();
-                    });
-                    setupRow(formUi, metrics, "setup.position", "Your position", innerWidth,
-                             [&](float width) {
-                                 composePositionSelector(formUi, metrics, width);
-                             });
+                    for (const SetupRowFn& row : rows) {
+                        row(formUi, innerWidth);
+                    }
                 }
 
                 formUi.rect("setup.divider").size(innerWidth, 1.0f).color(kBorder).build();
@@ -1291,7 +1387,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                     })
                                     .content([&](eui::Ui& contentUi, float scrollWidth, float) {
                                         composeForm(contentUi, scrollWidth,
-                                            setupFormHeight(metrics, scrollWidth, false, setupRowCount()), false);
+                                            setupFormHeight(metrics, scrollWidth, false, setupRowCount(), twoColumns), false);
                                     }).build();
                                 ui.stack("setup.action.panel")
                                     .size(actionWidth, contentHeight)
@@ -1308,7 +1404,9 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                             .position(buttonX, buttonY)
                                             .size(buttonWidth, buttonHeight)
                                             .text(state.onlineSelected
-                                                ? "O\nN\nL\nI\nN\nE"
+                                                ? (state.onlineCreate == 1
+                                                    ? "J\nO\nI\nN"
+                                                    : "C\nR\nE\nA\nT\nE")
                                                 : "S\nT\nA\nR\nT\n\nG\nA\nM\nE")
                                             .fontSize(metrics.buttonFont).radius(7.0f)
                                             .colors(kGreen, kGreenHover, kGreenPressed)
@@ -1324,7 +1422,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                             .onChange([](float value) { state.setupScrollOffset = value; })
                             .content([&](eui::Ui& contentUi, float contentWidth, float) {
                                 composeForm(contentUi, contentWidth,
-                                    setupFormHeight(metrics, contentWidth, true, setupRowCount()), true);
+                                    setupFormHeight(metrics, contentWidth, true, setupRowCount(), twoColumns), true);
                             }).build();
                     }
                 }).build();
@@ -2680,13 +2778,41 @@ void composeError(eui::Ui& ui, const eui::Screen& screen, const ControllerView& 
 } // namespace
 
 const DslAppConfig& dslAppConfig() {
-    static const DslAppConfig config = DslAppConfig{}
-        .title("Bot or Fold")
-        .pageId("holdem_gui")
-        .clearColor(kBackground)
-        .windowSize(1280, 720)
-        .fps(90.0)
-        .showDebugStatsInTitle(false);
+    static const DslAppConfig config = [] {
+        int width = 1280;
+        int height = 720;
+        // 允许通过 BOT_OR_FOLD_WINDOW=宽x高 指定初始窗口尺寸，
+        // 便于在不同宽高比下检查设置页布局。
+        if (const char* window = std::getenv("BOT_OR_FOLD_WINDOW")) {
+            const std::string value(window);
+            const std::size_t separator = value.find('x');
+            if (separator != std::string::npos) {
+                const auto parse = [](const std::string& text) {
+                    if (text.empty()) return 0;
+                    int result = 0;
+                    for (char ch : text) {
+                        if (!std::isdigit(static_cast<unsigned char>(ch))) return 0;
+                        result = result * 10 + (ch - '0');
+                        if (result > 20000) return 0;
+                    }
+                    return result;
+                };
+                const int parsedWidth = parse(value.substr(0, separator));
+                const int parsedHeight = parse(value.substr(separator + 1));
+                if (parsedWidth >= 320 && parsedHeight >= 320) {
+                    width = parsedWidth;
+                    height = parsedHeight;
+                }
+            }
+        }
+        return DslAppConfig{}
+            .title("Bot or Fold")
+            .pageId("holdem_gui")
+            .clearColor(kBackground)
+            .windowSize(width, height)
+            .fps(90.0)
+            .showDebugStatsInTitle(false);
+    }();
     return config;
 }
 
