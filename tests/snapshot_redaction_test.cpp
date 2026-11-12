@@ -172,5 +172,36 @@ int main() {
         assert(!view.players[foldedSeat].handType.has_value());
     }
 
+    // 2 人局一人弃牌：只剩一个未弃牌玩家，不进入比牌，赢家不亮牌。
+    {
+        std::vector<SeatSpec> twoSeats = {
+            {"WinnerSeat", 200, SeatKind::RemoteHuman},
+            {"FolderSeat", 200, SeatKind::RemoteHuman},
+        };
+        Game<CARDNUM> loneWinner(
+            rules, twoSeats, 1, 0x5EED9ABCULL, -1);
+        const int foldSeat = loneWinner.activeSeat();
+        const int winnerSeat = 1 - foldSeat;
+        loneWinner.submitActionForSeat(foldSeat, {FOLD, 0});
+        assert(loneWinner.isEnd());
+
+        const TableSnapshot foldView =
+            loneWinner.snapshotForSeat(foldSeat);
+        assert(foldView.players[foldSeat].cards[0].visible);
+        assert(!foldView.players[winnerSeat].cards[0].visible);
+        assert(!foldView.players[winnerSeat].handType.has_value());
+
+        const TableSnapshot winnerView =
+            loneWinner.snapshotForSeat(winnerSeat);
+        assert(winnerView.players[winnerSeat].cards[0].visible);
+        assert(winnerView.players[winnerSeat].handType.has_value());
+        assert(!winnerView.players[foldSeat].cards[0].visible);
+
+        const TableSnapshot spectator = loneWinner.snapshotForSeat(-1);
+        assert(!spectator.players[foldSeat].cards[0].visible);
+        assert(!spectator.players[winnerSeat].cards[0].visible);
+        assert(!spectator.players[winnerSeat].handType.has_value());
+    }
+
     return 0;
 }

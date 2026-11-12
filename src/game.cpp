@@ -695,6 +695,14 @@ TableSnapshot Game<NumT>::snapshotForSeat(int viewerSeat) const {
         result.publicCards.push_back(cardView);
     }
 
+    int nonFoldedPlayers = 0;
+    for (int i = 0; i < playerNum; ++i) {
+        if (!ftag[i]) ++nonFoldedPlayers;
+    }
+    // 只有至少两名未弃牌玩家进入比牌时才公开底牌；其他人全部弃牌时，
+    // 最后赢家亮牌属于主动 show，当前协议不提供该动作，因此保持隐藏。
+    const bool showdown = isEnd() && nonFoldedPlayers >= 2;
+
     for (int i = 0; i < playerNum; i++) {
         PlayerSnapshot playerView;
         playerView.index = i;
@@ -710,9 +718,9 @@ TableSnapshot Game<NumT>::snapshotForSeat(int viewerSeat) const {
         playerView.hasLastAction = playerView.lastAction.id >= 0;
 
         // 自己的底牌始终可见；即使已弃牌，结束阶段也应能看到自己的牌。
-        // 其他玩家仅在摊牌且未弃牌时公开。
+        // 其他玩家仅在真正比牌（至少两名未弃牌）时公开。
         const bool revealCards = (viewerSeat >= 0 && i == viewerSeat)
-            || (isEnd() && !ftag[i]);
+            || (showdown && !ftag[i]);
         if (revealCards)
             playerView.handType = HandType<NumT>::evaluate(getHands(i)).displayData();
         for (const auto& card : hands[i]) {

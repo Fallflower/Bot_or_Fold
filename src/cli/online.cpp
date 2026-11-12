@@ -440,14 +440,32 @@ struct MenuEntry {
 };
 
 void printMenuEntries(const std::vector<MenuEntry>& entries,
-                      bool includePrompt, bool choicePrompt = false) {
-    std::cout << "==========================\n";
+                      bool includePrompt, bool choicePrompt = false,
+                      const char* quitLabel = "QUIT",
+                      const char* quitKeyText = "[q]") {
+    std::size_t labelWidth = std::string(quitLabel).size();
     for (const MenuEntry& entry : entries) {
-        std::cout << "=== " << std::left << std::setw(16) << entry.label
-                  << "[" << entry.key << "] ===\n";
+        labelWidth = std::max(labelWidth, entry.label.size());
     }
-    std::cout << "=== QUIT         [q] ===\n";
-    std::cout << "==========================\n";
+    labelWidth += 2;
+    constexpr std::size_t keyWidth = 5;  // 容纳 [1] 与 [Esc]
+    const std::size_t borderWidth = 4 + labelWidth + keyWidth + 4;
+    const std::string border(borderWidth, '=');
+
+    const auto row = [&](const std::string& label,
+                         const std::string& keyText) {
+        std::cout << "=== " << std::left
+                  << std::setw(static_cast<int>(labelWidth)) << label
+                  << std::right << std::setw(static_cast<int>(keyWidth))
+                  << keyText << " ===\n";
+    };
+
+    std::cout << border << '\n';
+    for (const MenuEntry& entry : entries) {
+        row(entry.label, std::string("[") + entry.key + "]");
+    }
+    row(quitLabel, quitKeyText);
+    std::cout << border << '\n';
     if (includePrompt) {
         if (choicePrompt) {
             std::cout << "Please Choose: {";
@@ -466,6 +484,28 @@ void printMenuEntries(const std::vector<MenuEntry>& entries,
     }
 }
 
+bool confirmQuit() {
+    RawTerminal raw;
+    std::cout << "\nQuit? [y/N]: " << std::flush;
+    for (;;) {
+        if (!keyAvailable()) {
+            std::this_thread::sleep_for(20ms);
+            continue;
+        }
+        const int key = readKey();
+        if (key < 0) return true;  // 终端已关闭
+        const int lowered = std::tolower(key);
+        if (lowered == 'y') {
+            std::cout << "y\n";
+            return true;
+        }
+        if (lowered == 'n' || key == 27 || key == '\n' || key == '\r') {
+            std::cout << "n\n";
+            return false;
+        }
+    }
+}
+
 int waitMenu(const std::vector<MenuEntry>& entries,
              client::RemoteSession& session,
              std::uint64_t renderedGeneration,
@@ -480,14 +520,11 @@ int waitMenu(const std::vector<MenuEntry>& entries,
         }
         if (keyAvailable()) {
             int key = readKey();
-            if (key < 0 || key == 3 || key == 27) {
-                std::cout << '\n';
-                return kMenuQuit;
-            }
+            if (key < 0) return kMenuQuit;
             const int lowered = std::tolower(key);
-            if (lowered == 'q') {
-                std::cout << '\n';
-                return kMenuQuit;
+            if (key == 3 || key == 27 || lowered == 'q') {
+                if (confirmQuit()) return kMenuQuit;
+                return kMenuRefresh;
             }
             for (const MenuEntry& entry : entries) {
                 if (lowered == entry.key) {
@@ -512,7 +549,7 @@ bool readLine(const std::string& prompt, std::string& value) {
 
 int choiceSubmenu(const std::vector<MenuEntry>& entries,
                   const char* options) {
-    printMenuEntries(entries, false);
+    printMenuEntries(entries, false, false, "Back", "[Esc]");
     return Choice("Please Choose: ", options);
 }
 
@@ -526,7 +563,7 @@ void createRoomFlow(client::RemoteSession& session) {
     }
 
     const int modeChoice = choiceSubmenu(
-        {{'1', "Standard"}, {'2', "Short Deck"}}, "12q\x1b");
+        {{'1', "Standard"}, {'2', "Short Deck"}}, "12\x1b");
     if (modeChoice == 27 || std::tolower(modeChoice) == 'q') return;
     const GameMode mode = modeChoice == '2' ? GameMode::ShortDeck
                                             : GameMode::Standard;
@@ -539,7 +576,7 @@ void createRoomFlow(client::RemoteSession& session) {
     }
 
     const int botsChoice = choiceSubmenu(
-        {{'1', "No bots"}, {'2', "Fill with bots"}}, "12q\x1b");
+        {{'1', "No bots"}, {'2', "Fill with bots"}}, "12\x1b");
     if (botsChoice == 27 || std::tolower(botsChoice) == 'q') return;
 
     protocol::RoomConfig config;
@@ -843,11 +880,21 @@ int runOnlineCli(int argc, char** argv) {
                 reconnectNotice = true;
                 forceRender = true;
             }
-            if (keyAvailable()) {
-                const int key = readKey();
-                if (key < 0 || key == 27 || std::tolower(key) == 'q') {
-                    quit = true;
-                    break;
+            {
+                RawTerminal raw;
+                if (keyAvailable()) {
+                    const int key = readKey();
+                    if (key < 0) {
+                        quit = true;
+                        break;
+                    }
+                    if (key == 3 || key == 27
+                        || std::tolower(key) == 'q') {
+                        if (confirmQuit()) {
+                            quit = true;
+                            break;
+                        }
+                    }
                 }
             }
             const auto now = std::chrono::steady_clock::now();

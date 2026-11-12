@@ -82,10 +82,11 @@ int main() {
     const TableSnapshot foldedShowdown = foldedGame.snapshot();
     assert(foldedShowdown.roundEnded);
     assert(foldedShowdown.players[0].folded);
-    // 弃牌者仍能看到自己的底牌，但其他玩家在摊牌时看不到。
+    // 弃牌者仍能看到自己的底牌；无人跟注时最后赢家不亮牌。
     assert(foldedShowdown.players[0].cards[0].visible);
     assert(foldedShowdown.players[0].handType.has_value());
-    assert(foldedShowdown.players[1].cards[0].visible);
+    assert(!foldedShowdown.players[1].cards[0].visible);
+    assert(!foldedShowdown.players[1].handType.has_value());
 
     Position botFirstPosition(2, 1);
     Game<CARDNUM> botFirstGame(

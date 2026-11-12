@@ -90,6 +90,8 @@ class Cli:
     def close(self):
         try:
             self.p.send("q")
+            time.sleep(0.15)
+            self.p.send("y")
         except Exception:
             pass
         time.sleep(0.1)
@@ -186,7 +188,8 @@ def table_rows(text):
 
 
 def result_block(text):
-    m = re.search(r"(Result hand #\d+.*?)(?:\n==========================|\Z)", text, re.S)
+    # 结果块以动态长度的 ==== 菜单边框结束，不能写死 26 个等号。
+    m = re.search(r"(Result hand #\d+.*?)(?:\n=+\s*|\Z)", text, re.S)
     return re.sub(r"\s+", " ", m.group(1)).strip() if m else None
 
 
@@ -282,6 +285,13 @@ def play_hand(alice, bob, hand_no, first_action_fold=False):
         if key is None:
             check(f"hand{hand_no}: action menu parseable", False, text[-800:])
             break
+        if actions == 0:
+            menu_rows = [line.rstrip() for line in text.splitlines()
+                         if line.startswith("=== ")]
+            check("action menu rows aligned",
+                  bool(menu_rows)
+                  and len({len(line) for line in menu_rows}) == 1,
+                  str([(len(line), line) for line in menu_rows]))
         check(f"hand{hand_no}: waiting client sees active player",
               "is thinking..." in waiter.last_render(),
               waiter.last_render()[-600:])
@@ -456,11 +466,29 @@ def main():
         check("folded player's cards hidden from opponent",
               not cards_visible(folded_seen_by_other),
               f"opponent sees {folded_seen_by_other}")
+        winner_own = local_own_cards(rb, waiter.name)
+        winner_seen_by_folded = local_own_cards(ra, waiter.name)
+        check("uncalled winner sees own cards",
+              cards_visible(winner_own), f"{waiter.name} own={winner_own}")
+        check("uncalled winner not revealed to opponent",
+              not cards_visible(winner_seen_by_folded),
+              f"opponent sees {winner_seen_by_folded}")
         check("hand2 result blocks available",
               result_block(ra) is not None and result_block(rb) is not None,
               f"{result_block(ra)} vs {result_block(rb)}")
         check("hand2 result blocks match", result_block(ra) == result_block(rb),
               f"{result_block(ra)} vs {result_block(rb)}")
+
+        # ---- 退出必须先确认；取消后回到菜单 ----
+        bob.send("q")
+        check("quit prompts confirmation",
+              bob.wait_until(
+                  lambda: "Quit? [y/N]:" in bob.last_render(), 3))
+        bob.send("n")
+        check("quit can be cancelled",
+              bob.wait_until(
+                  lambda: is_waiting_menu(bob.last_render())
+                  and "Quit? [y/N]:" not in bob.last_render(), 3))
 
         # ---- Bob 退出，Alice 应看到连接状态变化 ----
         bob.close()
