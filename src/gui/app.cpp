@@ -1538,7 +1538,8 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                  bool winner, bool showCards, bool botThinking,
                  float x, float y, float width, float height,
                  const RoomSeatInfo* roomSeat = nullptr,
-                 const std::function<void()>& onActivate = {});
+                 const std::function<void()>& onActivate = {},
+                 float actionTimeFraction = -1.0f);
 
 void composeLobbyTableStage(eui::Ui& ui,
                             const holdem::client::RemoteView& view,
@@ -1675,7 +1676,7 @@ void composeLobbyTableStage(eui::Ui& ui,
                 }
                 composeSeat(ui, player, false, false, false, false,
                             seatX, seatY, seatWidth, seatHeight,
-                            &roomSeat, activate);
+                            &roomSeat, activate, -1.0f);
             }
         }).build();
 }
@@ -1849,7 +1850,8 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                  bool winner, bool showCards, bool botThinking,
                  float x, float y, float width, float height,
                  const RoomSeatInfo* roomSeat,
-                 const std::function<void()>& onActivate) {
+                 const std::function<void()>& onActivate,
+                 float actionTimeFraction) {
     const std::string id = "game.seat." + std::to_string(player.index);
     eui::Color background = player.human
         ? eui::Color{0.11f, 0.18f, 0.15f, 0.98f}
@@ -1881,6 +1883,11 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
             : (!roomSeat->connected && !roomSeat->bot ? kRedHover
                : (roomSeat->sittingOut ? kMuted
                   : (roomSeat->ready ? kGreen : kGold)));
+    }
+    // 行动倒计时激活时，进度条本身就是边框；隐藏原有整圈边框，
+    // 避免“剩余进度 + 完整高亮边框”同时出现造成误读。
+    if (actionTimeFraction >= 0.0f) {
+        borderWidth = 0.0f;
     }
 
     ui.stack(id)
@@ -2125,6 +2132,56 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                     .verticalAlign(eui::VerticalAlign::Center).build();
             }
 
+            if (actionTimeFraction >= 0.0f) {
+                // 从上方中点开始顺时针绘制剩余部分：时间减少时缺口从
+                // 中点逆时针扩张，最后收束回上方中点。
+                const float fraction = std::clamp(actionTimeFraction, 0.0f, 1.0f);
+                const eui::Color timerColor = fraction > 0.5f
+                    ? kGreenHover
+                    : (fraction > 0.2f ? kGold : kRedHover);
+                const float outset = 3.0f;
+                const float left = -outset;
+                const float top = -outset;
+                const float barWidth = width + outset * 2.0f;
+                const float barHeight = height + outset * 2.0f;
+                const float thickness = 3.0f;
+                const float perimeter = 2.0f * (barWidth + barHeight);
+                float remaining = perimeter * fraction;
+                struct Segment {
+                    float x;
+                    float y;
+                    float length;
+                    bool horizontal;
+                    bool forward;
+                };
+                const Segment segments[] = {
+                    {left + barWidth * 0.5f, top, barWidth * 0.5f, true, true},
+                    {left + barWidth - thickness, top, barHeight, false, true},
+                    {left, top + barHeight - thickness,
+                     barWidth, true, false},
+                    {left, top, barHeight, false, false},
+                    {left, top, barWidth * 0.5f, true, true},
+                };
+                int segmentIndex = 0;
+                for (const Segment& segment : segments) {
+                    if (remaining <= 0.5f) break;
+                    const float used = std::min(remaining, segment.length);
+                    float x = segment.x;
+                    float y = segment.y;
+                    float w = segment.horizontal ? used : thickness;
+                    float h = segment.horizontal ? thickness : used;
+                    if (!segment.forward) {
+                        if (segment.horizontal) x += segment.length - used;
+                        else y += segment.length - used;
+                    }
+                    ui.rect(id + ".timer." + std::to_string(segmentIndex++))
+                        .position(x, y).size(w, h)
+                        .color(timerColor).radius(std::min(1.5f, used * 0.5f))
+                        .zIndex(25).build();
+                    remaining -= used;
+                }
+            }
+
             if (onActivate) {
                 ui.rect(id + ".hit")
                     .size(width, height)
@@ -2351,13 +2408,19 @@ void composeTableStage(eui::Ui& ui, const ControllerView& view,
                 const float seatY = std::clamp(
                     centerY + radiusY * std::sin(angle) - seatHeight * 0.5f + offsetY,
                     2.0f, height - seatHeight - 2.0f);
+                float actionTimeFraction = -1.0f;
+                if (state.onlineActive && player.human
+                    && view.state == ControllerState::WaitingForHuman) {
+                    actionTimeFraction = remote.actionTimeFraction();
+                }
                 composeSeat(ui, player, player.index == view.table.dealerIndex,
                             isRoundWinner(view.roundResult, player.index),
                             view.table.roundSettled
                                 && (player.human || !player.folded),
                             view.state == ControllerState::BotThinking
                                 && player.active && !player.human,
-                            seatX, seatY, seatWidth, seatHeight);
+                            seatX, seatY, seatWidth, seatHeight,
+                            nullptr, {}, actionTimeFraction);
                 composeChipFlight(ui, player, seatX, seatY, seatWidth, seatHeight,
                                   potRightX, potCenterY);
             }
@@ -2760,6 +2823,15 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                         .position(table_layout::kShellPadding, footerY)
                         .size(innerWidth, table_layout::kFooterHeight)
                         .content([&] {
+                            if (state.onlineActive
+                                && view.state == ControllerState::WaitingForHuman) {
+                                // 让倒计时在无输入/无动画时也以 10Hz 重绘。
+                                ui.rect("game.action.timer.tick")
+                                    .size(1.0f, 1.0f).opacity(0.0f)
+                                    .zIndex(-50)
+                                    .onTimer(0.1f, [] { app::requestUpdate(); })
+                                    .build();
+                            }
                             if (view.state == ControllerState::WaitingForHuman)
                                 humanActions(ui, view, innerWidth);
                             else if (view.state == ControllerState::RoundFinished)

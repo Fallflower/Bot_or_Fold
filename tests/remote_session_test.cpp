@@ -377,6 +377,32 @@ int main() {
         assert(fresh.roomCode.empty());
     }
 
+    // 行动倒计时以首次收到的剩余毫秒建立本地截止时间。
+    {
+        RemoteSession session;
+        FakeConnection* connection = attach(session);
+        TableView view = makeView("ABC123", 3, 1, 1, true);
+        view.meta.actionDeadlineMs = 2000;
+        connection->deliver(makeMessage(
+            message_type::tableView, view, "t-timer"));
+        const int first = session.remainingActionMs();
+        const float firstFraction = session.actionTimeFraction();
+        assert(first > 1500 && first <= 2000);
+        assert(firstFraction > 0.70f && firstFraction <= 1.0f);
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        const int later = session.remainingActionMs();
+        assert(later < first);
+        assert(session.actionTimeFraction() < firstFraction);
+
+        view.table.awaitingHumanAction = false;
+        view.meta.actionDeadlineMs = 0;
+        connection->deliver(makeMessage(
+            message_type::tableView, view, "t-timer-end"));
+        assert(session.actionTimeFraction() < 0.0f);
+        assert(session.remainingActionMs() == 0);
+    }
+
     // 主动 close() 也应清空房间缓存。
     {
         RemoteSession session;

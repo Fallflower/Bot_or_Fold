@@ -71,6 +71,9 @@ public:
     std::uint64_t generation() const;
     // 等待任意状态/消息变化；超时返回 false。
     bool waitForChange(std::chrono::milliseconds timeout);
+    // 当前操作倒计时（毫秒）与剩余比例；没有行动截止时间时返回 0/-1。
+    int remainingActionMs() const;
+    float actionTimeFraction() const;
 
     // IGameFrontend
     bool startGame(const GameConfig& config) override;

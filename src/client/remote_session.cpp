@@ -29,6 +29,27 @@ struct RemoteSession::Impl {
     // “Settled 房间 + 进行中牌桌”的不一致画面。
     std::optional<protocol::RoomState> pendingRoom;
 
+    // 当前行动倒计时。服务端只在轮到本人时给出剩余毫秒，客户端在收到
+    // 该回合的首次视图时换算成本地截止时间，之后按本地时钟平滑推进。
+    std::chrono::steady_clock::time_point actionDeadline{};
+    int actionBudgetMs = 0;
+
+    void updateActionTimer(const protocol::TableView& view) {
+        if (!view.table.awaitingHumanAction) {
+            actionDeadline = {};
+            actionBudgetMs = 0;
+            return;
+        }
+        const bool sameTurn = state.table.has_value()
+            && state.table->meta.handId == view.meta.handId
+            && state.table->meta.turnSeq == view.meta.turnSeq
+            && state.table->table.awaitingHumanAction;
+        if (sameTurn || view.meta.actionDeadlineMs <= 0) return;
+        actionBudgetMs = view.meta.actionDeadlineMs;
+        actionDeadline = std::chrono::steady_clock::now()
+            + std::chrono::milliseconds(actionBudgetMs);
+    }
+
     std::string nextRequestId() {
         return "c" + std::to_string(nextRequest++);
     }
@@ -83,6 +104,8 @@ void RemoteSession::Impl::onMessage(
             state.table.reset();
             state.roomCode.clear();
             state.handResult.reset();
+            actionDeadline = {};
+            actionBudgetMs = 0;
             state.lastError.reset();
             state.phase = SessionPhase::Lobby;
         } else if (type == protocol::message_type::resync) {
@@ -92,6 +115,12 @@ void RemoteSession::Impl::onMessage(
             pendingRoom.reset();
             state.room = resync.room;
             state.roomCode = resync.room.roomCode;
+            if (resync.table.has_value()) {
+                updateActionTimer(*resync.table);
+            } else {
+                actionDeadline = {};
+                actionBudgetMs = 0;
+            }
             state.table = resync.table;
             state.handResult.reset();
             state.lastError.reset();
@@ -116,6 +145,8 @@ void RemoteSession::Impl::onMessage(
                 if (state.roomCode != room.roomCode) {
                     state.table.reset();
                     state.handResult.reset();
+                    actionDeadline = {};
+                    actionBudgetMs = 0;
                 }
                 state.room = room;
                 state.roomCode = room.roomCode;
@@ -145,6 +176,7 @@ void RemoteSession::Impl::onMessage(
                     || state.table->meta.handId != view.meta.handId) {
                     state.handResult.reset();
                 }
+                updateActionTimer(view);
                 state.table = view;
                 state.roomCode = view.meta.roomCode;
                 state.phase = SessionPhase::InHand;
@@ -240,6 +272,8 @@ void RemoteSession::close() {
         impl_->state.table.reset();
         impl_->state.roomCode.clear();
         impl_->state.handResult.reset();
+        impl_->actionDeadline = {};
+        impl_->actionBudgetMs = 0;
         ++impl_->state.generation;
     }
     impl_->cv.notify_all();
@@ -350,6 +384,30 @@ bool RemoteSession::waitForChange(std::chrono::milliseconds timeout) {
     return impl_->cv.wait_for(lock, timeout, [this, generation] {
         return impl_->state.generation != generation;
     });
+}
+
+int RemoteSession::remainingActionMs() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->actionDeadline == std::chrono::steady_clock::time_point{}) {
+        return 0;
+    }
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        impl_->actionDeadline - std::chrono::steady_clock::now()).count();
+    return remaining > 0 ? static_cast<int>(remaining) : 0;
+}
+
+float RemoteSession::actionTimeFraction() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->actionDeadline == std::chrono::steady_clock::time_point{}
+        || impl_->actionBudgetMs <= 0) {
+        return -1.0f;
+    }
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        impl_->actionDeadline - std::chrono::steady_clock::now()).count();
+    if (remaining <= 0) return 0.0f;
+    const float fraction = static_cast<float>(remaining)
+        / static_cast<float>(impl_->actionBudgetMs);
+    return fraction > 1.0f ? 1.0f : fraction;
 }
 
 bool RemoteSession::startGame(const GameConfig& config) {

@@ -507,35 +507,58 @@ bool confirmQuit() {
     }
 }
 
+void printActionTimer(int remainingMs) {
+    std::ostringstream value;
+    value << std::fixed << std::setprecision(1)
+          << (static_cast<double>(remainingMs) / 1000.0) << 's';
+    std::cout << "\rTime left: " << std::left << std::setw(6)
+              << value.str() << std::flush;
+}
+
 int waitMenu(const std::vector<MenuEntry>& entries,
              client::RemoteSession& session,
              std::uint64_t renderedGeneration,
-             bool choicePrompt = false) {
+             bool choicePrompt = false,
+             bool showTimer = false) {
     // 渲染后到进入等待之间可能已经有新消息；先比较版本号，避免漏掉更新。
     if (session.generation() != renderedGeneration) return kMenuRefresh;
     printMenuEntries(entries, true, choicePrompt);
+    if (showTimer) {
+        std::cout << '\n';
+        printActionTimer(session.remainingActionMs());
+    }
+    const auto finishTimer = [&] {
+        if (showTimer) std::cout << '\n';
+    };
     RawTerminal raw;
     for (;;) {
         if (session.generation() != renderedGeneration) {
+            finishTimer();
             return kMenuRefresh;
         }
+        if (showTimer) printActionTimer(session.remainingActionMs());
         if (keyAvailable()) {
             int key = readKey();
-            if (key < 0) return kMenuQuit;
+            if (key < 0) {
+                finishTimer();
+                return kMenuQuit;
+            }
             const int lowered = std::tolower(key);
             if (key == 3 || key == 27 || lowered == 'q') {
+                finishTimer();
                 if (confirmQuit()) return kMenuQuit;
                 return kMenuRefresh;
             }
             for (const MenuEntry& entry : entries) {
                 if (lowered == entry.key) {
-                    std::cout << '\n';
+                    finishTimer();
                     return entry.key;
                 }
             }
         }
         if (session.waitForChange(100ms)
             && session.generation() != renderedGeneration) {
+            finishTimer();
             return kMenuRefresh;
         }
     }
@@ -661,7 +684,7 @@ int runActionMenu(client::RemoteSession& session,
 
     // 使用可刷新的菜单循环而不是阻塞 Choice：等待行动期间到达的超时、
     // 断线或房间消息都能立即触发重绘。
-    const int key = waitMenu(menu, session, view.generation, true);
+    const int key = waitMenu(menu, session, view.generation, true, true);
     if (key == kMenuQuit) return kMenuQuit;
     if (key == kMenuRefresh) return kMenuRefresh;
 
