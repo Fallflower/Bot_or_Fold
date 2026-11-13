@@ -86,6 +86,7 @@ void TableActor::start(TimePoint now) {
     turnSeq_ = 0;
     latestNow_ = now;
     settledResult_ = {};
+    actionHistory_.clear();
     recentAcks_.clear();
     ackOrder_.clear();
 
@@ -129,6 +130,21 @@ void TableActor::settleHand() {
         result.chips.push_back(player.chips);
     }
 
+    if (config_.history) {
+        HandHistoryEntry entry;
+        entry.roomCode = config_.roomCode;
+        entry.handId = config_.handId;
+        entry.seed = config_.seed;
+        entry.mode = config_.mode;
+        entry.dealerIndex = config_.dealerIndex;
+        entry.seats = config_.seats;
+        entry.playerIds = config_.playerIds;
+        entry.actions = actionHistory_;
+        entry.result = settledResult_;
+        entry.finalChips = result.chips;
+        config_.history->record(entry);
+    }
+
     inHand_ = false;
     settled_ = true;
     activeSeat_ = -1;
@@ -169,6 +185,11 @@ void TableActor::sendEnvelope(PlayerId playerId,
                               protocol::Envelope envelope) {
     if (playerId == kNoPlayer || !send_) return;
     send_(playerId, std::move(envelope));
+}
+
+void TableActor::recordAction(int seat, int street, int pot,
+                              ACTION action, int amount) {
+    actionHistory_.push_back(HandActionRecord{seat, street, pot, action, amount});
 }
 
 void TableActor::sendAck(PlayerId playerId, const std::string& requestId,
@@ -234,7 +255,20 @@ void TableActor::tick(TimePoint now) {
     try {
         if (session_->seatKind(activeSeat_) == SeatKind::Bot) {
             if (now < botActionAt_) return;
+            const int actingSeat = activeSeat_;
+            const TableSnapshot before = session_->snapshotForSeat(-1);
             session_->advanceBot();
+            const TableSnapshot after = session_->snapshotForSeat(-1);
+            if (actingSeat >= 0
+                && actingSeat < static_cast<int>(after.players.size())) {
+                const PlayerSnapshot& player =
+                    after.players[static_cast<std::size_t>(actingSeat)];
+                if (player.hasLastAction) {
+                    recordAction(actingSeat, before.stateCode, before.pot,
+                                 player.lastAction.act,
+                                 player.lastAction.betAmount);
+                }
+            }
             applyStateChange(now);
             broadcast(now);
             return;
@@ -243,9 +277,12 @@ void TableActor::tick(TimePoint now) {
         if (now < actionDeadline_) return;
         const TableSnapshot activeView =
             session_->snapshotForSeat(activeSeat_);
+        const int actingSeat = activeSeat_;
         const ACTION action =
             activeView.decision.chipsToCall == 0 ? CALL : FOLD;
-        session_->submitActionForSeat(activeSeat_, {action, 0});
+        session_->submitActionForSeat(actingSeat, {action, 0});
+        recordAction(actingSeat, activeView.stateCode, activeView.pot,
+                     action, 0);
         applyStateChange(now);
         broadcast(now);
     } catch (const std::exception&) {
@@ -302,11 +339,13 @@ void TableActor::submitAction(PlayerId playerId, std::uint64_t handId,
             "it is not this player's turn");
     }
 
+    const TableSnapshot before = session_->snapshotForSeat(-1);
     try {
         session_->submitActionForSeat(seat, {action, amount});
     } catch (const Error& error) {
         throw protocol::ProtocolError(mapGameError(error), error.what());
     }
+    recordAction(seat, before.stateCode, before.pot, action, amount);
 
     latestNow_ = now;
     applyStateChange(now);

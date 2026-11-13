@@ -3,6 +3,7 @@
 
 #include "gameConfig.h"
 #include "holdem/protocol/messages.h"
+#include "holdem/server/hand_history.h"
 #include "holdem/server/types.h"
 
 #include <cstdint>
@@ -18,6 +19,8 @@ class IGameSession;
 
 namespace holdem::server {
 
+class HandHistory;
+
 struct TableConfig {
     std::string roomCode;
     GameMode mode = GameMode::Standard;
@@ -30,6 +33,7 @@ struct TableConfig {
     std::chrono::milliseconds actionTimeout{30000};
     std::chrono::milliseconds botActionDelay{600};
     int nextHandInMs = 5000;
+    std::shared_ptr<HandHistory> history;
 };
 
 struct TableResult {
@@ -86,6 +90,7 @@ private:
                      const protocol::ActionAck& ack);
     void sendAck(PlayerId playerId, const std::string& requestId,
                  const protocol::ActionAck& ack);
+    void recordAction(int seat, int street, int pot, ACTION action, int amount);
 
     TableConfig config_;
     SendFn send_;
@@ -101,6 +106,7 @@ private:
     TimePoint actionDeadline_ = TimePoint::max();
     TimePoint botActionAt_ = TimePoint::max();
     RoundResult settledResult_;
+    std::vector<HandActionRecord> actionHistory_;
 
     std::unordered_map<std::string, protocol::ActionAck> recentAcks_;
     std::deque<std::string> ackOrder_;

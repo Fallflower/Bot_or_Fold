@@ -3,6 +3,7 @@
 
 #include "holdem/server/lobby.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -13,6 +14,13 @@ struct ServerOptions {
     std::string bindAddress = "0.0.0.0";
     std::uint16_t port = 7777;
     LobbyOptions lobby;
+};
+
+struct ServerStats {
+    std::size_t connections = 0;
+    std::size_t sessions = 0;
+    std::size_t rooms = 0;
+    std::size_t residentBytes = 0;
 };
 
 class Server {
@@ -27,6 +35,7 @@ public:
     void stop();
 
     std::uint16_t port() const;
+    ServerStats stats() const;
     Lobby& lobby();
     const Lobby& lobby() const;
 

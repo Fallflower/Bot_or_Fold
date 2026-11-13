@@ -130,6 +130,7 @@ target_compile_options(holdem_client PRIVATE ${HOLDEM_CXX_FLAGS})
 # ============================================================================
 
 add_library(holdem_server_lib STATIC
+    src/server/hand_history.cpp
     src/server/table.cpp
     src/server/room.cpp
     src/server/lobby.cpp
@@ -365,6 +366,11 @@ if(BUILD_TESTING)
     target_compile_options(protocol_transport_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME protocol_transport COMMAND protocol_transport_test)
 
+    add_executable(hand_history_test tests/hand_history_test.cpp)
+    target_link_libraries(hand_history_test PRIVATE holdem_server_lib)
+    target_compile_options(hand_history_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME hand_history COMMAND hand_history_test)
+
     add_executable(room_rules_test tests/room_rules_test.cpp)
     target_link_libraries(room_rules_test PRIVATE holdem_server_lib)
     target_compile_options(room_rules_test PRIVATE ${HOLDEM_CXX_FLAGS})
@@ -379,6 +385,20 @@ if(BUILD_TESTING)
     target_link_libraries(lobby_test PRIVATE holdem_server_lib)
     target_compile_options(lobby_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME lobby COMMAND lobby_test)
+
+    add_executable(slow_client_test tests/slow_client_test.cpp)
+    target_link_libraries(slow_client_test PRIVATE
+        holdem_client holdem_server_lib)
+    target_compile_options(slow_client_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME slow_client COMMAND slow_client_test)
+    set_tests_properties(slow_client PROPERTIES TIMEOUT 40)
+
+    add_executable(multi_room_soak_test tests/multi_room_soak_test.cpp)
+    target_link_libraries(multi_room_soak_test PRIVATE
+        holdem_client holdem_server_lib)
+    target_compile_options(multi_room_soak_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME multi_room_soak COMMAND multi_room_soak_test)
+    set_tests_properties(multi_room_soak PROPERTIES TIMEOUT 120)
 
     add_executable(server_integration_test tests/server_integration_test.cpp)
     target_link_libraries(server_integration_test PRIVATE holdem_server_lib)
@@ -418,9 +438,12 @@ if(BUILD_TESTING)
         memory_transport_test
         protocol_transport_test
         room_rules_test
+        hand_history_test
         table_flow_test
         lobby_test
         server_integration_test
+        multi_room_soak_test
+        slow_client_test
         remote_session_test
         table_text_test
         tcp_remote_session_test

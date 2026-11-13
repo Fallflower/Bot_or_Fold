@@ -442,6 +442,7 @@ void Room::startHand(TimePoint now) {
     tableConfig.botActionDelay = options_.botActionDelay;
     tableConfig.nextHandInMs =
         static_cast<int>(options_.nextHandDelay.count());
+    tableConfig.history = options_.history;
 
     auto table = std::make_unique<TableActor>(
         std::move(tableConfig),

@@ -278,6 +278,14 @@ int main() {
     const std::string roomCode = created.roomCode;
     assert(roomCode.size() == 6);
 
+    const ServerStats stats = server.stats();
+    assert(stats.connections >= 3);
+    assert(stats.sessions >= 3);
+    assert(stats.rooms >= 1);
+#if defined(__linux__)
+    assert(stats.residentBytes > 0);
+#endif
+
     sendPayload(client2, message_type::joinRoom, JoinRoom{roomCode}, "join2");
     sendPayload(client3, message_type::joinRoom, JoinRoom{roomCode}, "join3");
     sendPayload(client1, message_type::sit, Sit{0}, "sit1");

@@ -6,14 +6,41 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <fstream>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace holdem::server {
+
+namespace {
+
+std::size_t residentBytes() {
+#if defined(__linux__)
+    std::ifstream status("/proc/self/status");
+    std::string line;
+    while (std::getline(status, line)) {
+        if (line.rfind("VmRSS:", 0) != 0) continue;
+        std::size_t value = 0;
+        for (std::size_t i = 6; i < line.size(); ++i) {
+            const unsigned char ch = static_cast<unsigned char>(line[i]);
+            if (ch >= '0' && ch <= '9') {
+                value = value * 10 + static_cast<std::size_t>(ch - '0');
+            } else if (value > 0) {
+                break;
+            }
+        }
+        return value * 1024;
+    }
+#endif
+    return 0;
+}
+
+} // namespace
 
 struct Server::Impl {
     explicit Impl(ServerOptions opts)
@@ -164,6 +191,18 @@ void Server::stop() {
 
 std::uint16_t Server::port() const {
     return impl_->listener.has_value() ? impl_->listener->port() : 0;
+}
+
+ServerStats Server::stats() const {
+    ServerStats result;
+    {
+        std::lock_guard<std::mutex> lock(impl_->connectionsMutex);
+        result.connections = impl_->connections.size();
+    }
+    result.sessions = impl_->lobby.sessionCount();
+    result.rooms = impl_->lobby.roomCount();
+    result.residentBytes = residentBytes();
+    return result;
 }
 
 Lobby& Server::lobby() {

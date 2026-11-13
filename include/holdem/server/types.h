@@ -4,8 +4,11 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 namespace holdem::server {
+
+class HandHistory;
 
 using PlayerId = std::uint64_t;
 using Clock = std::chrono::steady_clock;
@@ -33,6 +36,8 @@ struct RoomOptions {
     std::chrono::milliseconds reconnectGrace{60000};
     // 每手牌的随机种子 = seedBase + handNumber。
     std::uint64_t seedBase = 0;
+    // 为 null 时关闭 HandHistory。
+    std::shared_ptr<HandHistory> history;
 };
 
 } // namespace holdem::server
