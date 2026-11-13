@@ -75,14 +75,14 @@ void RemoteSession::Impl::onMessage(
                     envelope, protocol::message_type::helloOk);
             state.playerId = hello.playerId;
             state.sessionToken = hello.sessionToken;
-            if (state.phase == SessionPhase::Reconnecting) {
-                // 服务端没有恢复房间，只确认了身份。
-                pendingRoom.reset();
-                state.room.reset();
-                state.table.reset();
-                state.roomCode.clear();
-                state.handResult.reset();
-            }
+            // hello_ok 表示这是一个新的身份绑定。即使客户端还缓存着上一
+            // 个会话的房间（例如建房后离开再重新连接），也必须清空，
+            // 否则界面会把旧房间当成当前房间并对它发送入座请求。
+            pendingRoom.reset();
+            state.room.reset();
+            state.table.reset();
+            state.roomCode.clear();
+            state.handResult.reset();
             state.lastError.reset();
             state.phase = SessionPhase::Lobby;
         } else if (type == protocol::message_type::resync) {
@@ -233,6 +233,13 @@ void RemoteSession::close() {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         connection = std::move(impl_->connection);
         impl_->state.phase = SessionPhase::Disconnected;
+        // 主动关闭意味着当前会话结束；清空房间缓存，避免下一次
+        // 建房/加入时把旧房间状态误认为新会话的状态。
+        impl_->pendingRoom.reset();
+        impl_->state.room.reset();
+        impl_->state.table.reset();
+        impl_->state.roomCode.clear();
+        impl_->state.handResult.reset();
         ++impl_->state.generation;
     }
     impl_->cv.notify_all();

@@ -357,6 +357,42 @@ int main() {
         assert(session.snapshot().phase == SessionPhase::Disconnected);
     }
 
+    // 新连接收到 hello_ok 时清空上一会话缓存的房间，
+    // 避免“建房 -> 离开 -> 再建房”后仍对旧房间入座。
+    {
+        RemoteSession session;
+        FakeConnection* first = attach(session);
+        first->deliver(makeMessage(
+            message_type::roomState, makeRoom("OLD123", RoomPhase::Waiting),
+            "r-old"));
+        assert(session.snapshot().room.has_value());
+
+        FakeConnection* second = attach(session);
+        second->deliver(makeMessage(
+            message_type::helloOk, HelloOk{11, "token-11", "0.1.0"}, "h"));
+        const RemoteView fresh = session.snapshot();
+        assert(fresh.phase == SessionPhase::Lobby);
+        assert(!fresh.room.has_value());
+        assert(!fresh.table.has_value());
+        assert(fresh.roomCode.empty());
+    }
+
+    // 主动 close() 也应清空房间缓存。
+    {
+        RemoteSession session;
+        FakeConnection* connection = attach(session);
+        connection->deliver(makeMessage(
+            message_type::roomState, makeRoom("OLD456", RoomPhase::Waiting),
+            "r-old"));
+        assert(session.snapshot().room.has_value());
+        session.close();
+        const RemoteView closed = session.snapshot();
+        assert(closed.phase == SessionPhase::Disconnected);
+        assert(!closed.room.has_value());
+        assert(!closed.table.has_value());
+        assert(closed.roomCode.empty());
+    }
+
     // waitForChange 能被连接线程的消息唤醒。
     {
         RemoteSession session;

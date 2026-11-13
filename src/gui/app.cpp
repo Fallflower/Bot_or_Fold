@@ -454,7 +454,10 @@ void ensureOnlineProgress() {
     if (!state.onlineActive) return;
     const holdem::client::RemoteView view = remote.snapshot();
     persistSessionIfNeeded(view);
-    if (view.room.has_value()) {
+    // 只有确认已经进入房间后才消费 create/join 意图。连接中可能仍缓存
+    // 上一个会话的房间，不能据此取消本次建房/加入请求。
+    if (view.phase == holdem::client::SessionPhase::InRoom
+        || view.phase == holdem::client::SessionPhase::InHand) {
         state.onlineIntent = 0;
         state.onlineIntentSent = false;
     }
