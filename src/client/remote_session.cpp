@@ -297,6 +297,11 @@ bool RemoteSession::startGame() {
                               protocol::StartGame{});
 }
 
+bool RemoteSession::rebuy() {
+    return impl_->sendMessage(protocol::message_type::rebuy,
+                              protocol::Rebuy{});
+}
+
 bool RemoteSession::submitAction(ACTION action, int amount) {
     const RemoteView view = snapshot();
     if (!view.table.has_value() || view.roomCode.empty()

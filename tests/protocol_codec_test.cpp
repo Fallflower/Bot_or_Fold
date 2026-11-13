@@ -216,8 +216,8 @@ RoomState makeRoomState() {
     room.ownerId = 1001;
     room.phase = RoomPhase::Waiting;
     room.seats = {
-        RoomSeat{0, 1001, "Alice", true, true, false},
-        RoomSeat{1, 1002, "Bob", false, true, false},
+        RoomSeat{0, 1001, "Alice", true, true, false, false},
+        RoomSeat{1, 1002, "Bob", false, true, false, true},
     };
     room.config = RoomConfig{GameMode::Standard, 6, 200, false};
     return room;
@@ -308,6 +308,9 @@ int main() {
         (void)roundTrip(StartGame{}, message_type::startGame);
     }
     {
+        (void)roundTrip(Rebuy{}, message_type::rebuy);
+    }
+    {
         const PlayerAction value = roundTrip(
             PlayerAction{"ABC123", 17, 9, RAISE, 12},
             message_type::action);
@@ -343,6 +346,7 @@ int main() {
         assert(value.phase == RoomPhase::Waiting);
         assert(value.seats.size() == 2);
         assert(value.seats[1].name == "Bob");
+        assert(value.seats[1].sittingOut);
         assert(value.config.maxSeats == 6);
     }
     {
@@ -610,7 +614,7 @@ int main() {
                     [&] {
                         (void)parsePayload<RoomState>(
                             decodePayload(
-                                R"({"roomCode":"ABC123","ownerId":1,"phase":"waiting","config":{"mode":"standard","maxSeats":2,"startingChips":200,"fillWithBots":false},"seats":[{"seat":0,"playerId":1,"name":"A","ready":true,"connected":true,"isBot":false},{"seat":0,"playerId":2,"name":"B","ready":true,"connected":true,"isBot":false}]})",
+                                R"({"roomCode":"ABC123","ownerId":1,"phase":"waiting","config":{"mode":"standard","maxSeats":2,"startingChips":200,"fillWithBots":false},"seats":[{"seat":0,"playerId":1,"name":"A","ready":true,"connected":true,"isBot":false,"sittingOut":false},{"seat":0,"playerId":2,"name":"B","ready":true,"connected":true,"isBot":false,"sittingOut":false}]})",
                                 message_type::roomState),
                             message_type::roomState);
                     },

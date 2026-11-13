@@ -109,6 +109,8 @@ struct Ready {
 
 struct StartGame {};
 
+struct Rebuy {};
+
 struct PlayerAction {
     std::string roomCode;
     std::uint64_t handId = 0;
@@ -141,6 +143,7 @@ struct RoomSeat {
     bool ready = false;
     bool connected = false;
     bool isBot = false;
+    bool sittingOut = false;
 };
 
 struct RoomState {
@@ -219,6 +222,7 @@ inline constexpr const char* sit = "sit";
 inline constexpr const char* stand = "stand";
 inline constexpr const char* ready = "ready";
 inline constexpr const char* startGame = "start_game";
+inline constexpr const char* rebuy = "rebuy";
 inline constexpr const char* action = "action";
 inline constexpr const char* nextHand = "next_hand";
 inline constexpr const char* resume = "resume";
@@ -296,6 +300,7 @@ HOLDEM_PROTOCOL_JSON(Sit);
 HOLDEM_PROTOCOL_JSON(Stand);
 HOLDEM_PROTOCOL_JSON(Ready);
 HOLDEM_PROTOCOL_JSON(StartGame);
+HOLDEM_PROTOCOL_JSON(Rebuy);
 HOLDEM_PROTOCOL_JSON(PlayerAction);
 HOLDEM_PROTOCOL_JSON(NextHand);
 HOLDEM_PROTOCOL_JSON(Resume);

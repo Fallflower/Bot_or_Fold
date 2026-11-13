@@ -213,6 +213,7 @@ struct UiState {
     bool onlinePollRunning = false;
     int onlineIntent = 0;  // 0 none, 1 create, 2 join
     int onlineCreate = 0;  // 0 create, 1 join
+    int onlineBots = 0;    // 0 no bots, 1 fill empty seats
     std::string serverAddress = "127.0.0.1:7777";
     std::string joinCode;
     std::string onlineError;
@@ -294,7 +295,7 @@ bool isRoomOwner(const holdem::client::RemoteView& view) {
 bool roomCanStart(const holdem::protocol::RoomState& room) {
     int humans = 0;
     for (const holdem::protocol::RoomSeat& seat : room.seats) {
-        if (seat.isBot) continue;
+        if (seat.isBot || seat.sittingOut) continue;
         ++humans;
         if (!seat.connected || !seat.ready) return false;
     }
@@ -487,7 +488,7 @@ void ensureOnlineProgress() {
             config.mode = state.mode == 0 ? GameMode::Standard : GameMode::ShortDeck;
             config.maxSeats = state.playerCount;
             config.startingChips = state.initialChips;
-            config.fillWithBots = false;
+            config.fillWithBots = state.onlineBots == 1;
             sent = remote.createRoom(config);
         } else {
             const std::string code = trimmed(state.joinCode);
@@ -923,7 +924,7 @@ struct SetupMetrics {
 };
 
 SetupMetrics setupMetrics(const eui::Screen& screen, bool twoColumns,
-                          bool hasResume) {
+                          bool hasResume, float shrink = 1.0f) {
     const float minimumDimension = std::min(screen.width, screen.height);
     const float baseScale = std::clamp(minimumDimension / 600.0f, 0.92f, 1.22f);
     // 设置页的主要约束是窗口高度：窗口较矮时按比例压缩行高、间距和字号，
@@ -933,7 +934,7 @@ SetupMetrics setupMetrics(const eui::Screen& screen, bool twoColumns,
         - (hasResume ? 44.0f : 0.0f);
     const float heightFactor = std::clamp(heightBudget / 900.0f, 0.55f, 1.0f);
     SetupMetrics metrics;
-    metrics.scale = std::clamp(baseScale * heightFactor, 0.50f, 1.22f);
+    metrics.scale = std::clamp(baseScale * heightFactor * shrink, 0.50f, 1.22f);
     metrics.padding = std::clamp(20.0f * metrics.scale, 9.0f, 26.0f);
     metrics.gap = std::clamp(10.0f * metrics.scale, 4.0f, 13.0f);
     metrics.rowHeight = std::clamp(52.0f * metrics.scale, 32.0f, 64.0f);
@@ -1023,7 +1024,7 @@ float setupRowHeight(const SetupMetrics& metrics, float width) {
 bool setupUsesTwoColumns(const eui::Screen& screen) {
     return screen.width >= 1100.0f
         && screen.width >= screen.height * 1.35f
-        && screen.height < 660.0f;
+        && screen.height < 820.0f;
 }
 
 bool setupShowsResume() {
@@ -1034,8 +1035,8 @@ int setupRowCount() {
     // 第一行 Play mode 在离线和在线模式下都存在。
     if (!state.onlineSelected) return 6;
     // Player name、Server、Create/Join 三行始终存在；
-    // Create 模式追加 Seats/Mode/Chips，Join 模式只追加房号。
-    return state.onlineCreate == 1 ? 5 : 7;
+    // Create 模式追加 Seats/Bots/Mode/Chips，Join 模式只追加房号。
+    return state.onlineCreate == 1 ? 5 : 8;
 }
 
 float setupFormHeight(const SetupMetrics& metrics, float formWidth,
@@ -1068,26 +1069,50 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
     const bool landscape = screen.width >= screen.height * 1.35f;
     const bool twoColumns = setupUsesTwoColumns(screen);
     const bool showResume = setupShowsResume();
-    const SetupMetrics metrics = setupMetrics(screen, twoColumns, showResume);
-    const float viewportMargin = std::clamp(12.0f * metrics.scale, 10.0f, 16.0f);
-    const float availableWidth = std::max(0.0f, screen.width - viewportMargin * 2.0f);
-    const float availableHeight = std::max(0.0f, screen.height - viewportMargin * 2.0f);
-    const float panelWidth = landscape
-        ? availableWidth
-        : std::min(680.0f * metrics.scale, availableWidth);
+    const int rowCount = setupRowCount();
 
+    float availableWidth = 0.0f;
+    float availableHeight = 0.0f;
+    float panelWidth = 0.0f;
     float desiredPanelHeight = 0.0f;
-    if (landscape) {
-        const float contentWidth = std::max(0.0f, panelWidth - metrics.padding * 2.0f);
-        const float actionWidth = contentWidth * 0.22f;
-        const float formWidth = std::max(0.0f, contentWidth - actionWidth - metrics.gap);
-        desiredPanelHeight = setupFormHeight(
-            metrics, formWidth, false, setupRowCount(), twoColumns)
-            + metrics.padding * 2.0f;
-    } else {
-        desiredPanelHeight = setupFormHeight(
-            metrics, panelWidth, true, setupRowCount(), twoColumns);
+    auto computePanel = [&](const SetupMetrics& metrics) {
+        const float viewportMargin = std::clamp(
+            12.0f * metrics.scale, 10.0f, 16.0f);
+        availableWidth = std::max(
+            0.0f, screen.width - viewportMargin * 2.0f);
+        availableHeight = std::max(
+            0.0f, screen.height - viewportMargin * 2.0f);
+        panelWidth = landscape
+            ? availableWidth
+            : std::min(680.0f * metrics.scale, availableWidth);
+        if (landscape) {
+            const float contentWidth = std::max(
+                0.0f, panelWidth - metrics.padding * 2.0f);
+            const float actionWidth = contentWidth * 0.22f;
+            const float formWidth = std::max(
+                0.0f, contentWidth - actionWidth - metrics.gap);
+            desiredPanelHeight = setupFormHeight(
+                metrics, formWidth, false, rowCount, twoColumns)
+                + metrics.padding * 2.0f;
+        } else {
+            desiredPanelHeight = setupFormHeight(
+                metrics, panelWidth, true, rowCount, twoColumns);
+        }
+    };
+
+    SetupMetrics metrics = setupMetrics(screen, twoColumns, showResume);
+    computePanel(metrics);
+    // 双栏、行数或恢复按钮都可能让估算略高于可用高度；按实际比例最多
+    // 收缩几轮，优先保证完整显示，极端小窗口仍由滚动视图兜底。
+    float shrink = 1.0f;
+    for (int attempt = 0;
+         attempt < 4 && desiredPanelHeight > availableHeight; ++attempt) {
+        const float ratio = availableHeight / desiredPanelHeight;
+        shrink *= std::clamp(ratio * 0.97f, 0.80f, 0.98f);
+        metrics = setupMetrics(screen, twoColumns, showResume, shrink);
+        computePanel(metrics);
     }
+
     // 预留 2px 余量，避免内容高度与滚动视口恰好相等时出现无意义的滚动条。
     const float panelHeight = std::min(availableHeight, desiredPanelHeight + 2.0f);
     const float panelX = std::max(0.0f, (screen.width - panelWidth) * 0.5f);
@@ -1207,6 +1232,19 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                     .value(state.playerCount).min(2).max(9)
                                     .onChange([](long long value) {
                                         state.playerCount = static_cast<int>(value);
+                                    }).build();
+                            });
+                        });
+                        rows.push_back([&](eui::Ui& rowUi, float width) {
+                            setupRow(rowUi, metrics, "setup.bots", "Bots", width,
+                                     [&](float controlWidth) {
+                                components::segmented(rowUi, "setup.bots.segmented")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .items({"No bots", "Fill seats"})
+                                    .selected(state.onlineBots)
+                                    .onChange([](int value) {
+                                        state.onlineBots = value;
                                     }).build();
                             });
                         });
@@ -1493,6 +1531,7 @@ struct RoomSeatInfo {
     bool connected = true;
     bool ready = false;
     bool bot = false;
+    bool sittingOut = false;
 };
 
 void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
@@ -1628,6 +1667,7 @@ void composeLobbyTableStage(eui::Ui& ui,
                 roomSeat.connected = occupant != nullptr && occupant->connected;
                 roomSeat.ready = occupant != nullptr && occupant->ready;
                 roomSeat.bot = occupant != nullptr && occupant->isBot;
+                roomSeat.sittingOut = occupant != nullptr && occupant->sittingOut;
 
                 std::function<void()> activate;
                 if (canSit) {
@@ -1748,7 +1788,11 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                                 addAction("online.action.stand", "Stand", 110.0f,
                                           kSurfaceRaised, kBorder, kSurface,
                                           [] { remote.stand(); });
-                                if (!ready) {
+                                if (own->sittingOut) {
+                                    addAction("online.action.rebuy", "Re-buy", 120.0f,
+                                              kGold, kGoldHover, kGoldPressed,
+                                              [] { remote.rebuy(); });
+                                } else if (!ready) {
                                     addAction("online.action.ready", "Ready", 120.0f,
                                               kGreen, kGreenHover, kGreenPressed,
                                               [] { remote.setReady(true); });
@@ -1816,6 +1860,8 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
             background = {0.060f, 0.075f, 0.066f, 0.90f};
         } else if (!roomSeat->connected && !roomSeat->bot) {
             background = {0.17f, 0.085f, 0.085f, 0.94f};
+        } else if (roomSeat->sittingOut) {
+            background = {0.095f, 0.095f, 0.095f, 0.92f};
         } else if (roomSeat->ready) {
             background = {0.085f, 0.16f, 0.115f, 0.96f};
         } else {
@@ -1833,7 +1879,8 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
         borderWidth = 1.0f;
         borderColor = roomSeat->empty ? kBorder
             : (!roomSeat->connected && !roomSeat->bot ? kRedHover
-               : (roomSeat->ready ? kGreen : kGold));
+               : (roomSeat->sittingOut ? kMuted
+                  : (roomSeat->ready ? kGreen : kGold)));
     }
 
     ui.stack(id)
@@ -1898,6 +1945,12 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                     positionLabel = "Seat " + std::to_string(roomSeat->seat);
                     stackLabel.clear();
                     committedLabel.clear();
+                } else if (roomSeat->sittingOut) {
+                    positionLabel = "Sitting out";
+                    stackLabel.clear();
+                    if (roomSeat->owner) committedLabel = "Owner";
+                    else if (roomSeat->bot) committedLabel = "Bot";
+                    else committedLabel = roomSeat->connected ? "Online" : "Offline";
                 } else {
                     positionLabel = roomSeat->ready ? "Ready" : "Not ready";
                     stackLabel = "Chips  " + std::to_string(player.chips);
@@ -1923,9 +1976,10 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                 .fontSize(detailFont)
                 .lineHeight(detailFont + table_layout::kPlayerFontLineHeightExtra)
                 .color(roomSeat != nullptr && !roomEmpty
-                    ? (roomSeat->ready ? kGreenHover
-                       : ((!roomSeat->connected && !roomSeat->bot)
-                          ? kRedHover : kGold))
+                    ? (roomSeat->sittingOut ? kMuted
+                       : (roomSeat->ready ? kGreenHover
+                          : ((!roomSeat->connected && !roomSeat->bot)
+                             ? kRedHover : kGold)))
                     : kMuted)
                 .verticalAlign(eui::VerticalAlign::Center).build();
             ui.text(id + ".stack").position(
@@ -1969,6 +2023,10 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
             if (roomSeat != nullptr) {
                 if (roomEmpty) {
                     bottomText.primary = "Click to sit";
+                } else if (roomSeat->sittingOut) {
+                    bottomText.primary = "Sitting out";
+                    if (roomSeat->owner) bottomText.secondary = "Owner";
+                    else if (roomSeat->bot) bottomText.secondary = "Bot";
                 } else {
                     bottomText.primary = roomSeat->ready ? "Ready" : "Not ready";
                     if (roomSeat->owner) bottomText.secondary = "Owner";
@@ -1981,9 +2039,10 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
             eui::Color actionColor = !showCards && player.folded ? kRedHover : kText;
             if (roomSeat != nullptr) {
                 actionColor = roomEmpty ? kMuted
-                    : (roomSeat->ready ? kGreenHover
-                       : ((!roomSeat->connected && !roomSeat->bot)
-                          ? kRedHover : kGold));
+                    : (roomSeat->sittingOut ? kMuted
+                       : (roomSeat->ready ? kGreenHover
+                          : ((!roomSeat->connected && !roomSeat->bot)
+                             ? kRedHover : kGold)));
             }
             const bool hasSecondaryLine = !bottomText.secondary.empty();
             const float actionY = height * table_layout::kPlayerActionYRatio;

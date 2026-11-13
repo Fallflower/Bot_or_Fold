@@ -284,6 +284,63 @@ int main() {
         assert(bots == 2);
     }
 
+    // 筹码不足时下一手坐出，手动重买后可重新准备并开局。
+    {
+        RoomOptions options;
+        options.actionTimeout = std::chrono::milliseconds(0);
+        options.nextHandDelay = std::chrono::milliseconds(10000);
+        options.seedBase = 0x777;
+        FakeClock clock;
+        Outbox outbox;
+        protocol::RoomConfig config = configFor(2);
+        config.startingChips = 2;
+        Room room(
+            "ABC123", 1, "Alice", config, options,
+            [&](PlayerId id, const protocol::Envelope& envelope) {
+                outbox.messages.emplace_back(id, envelope);
+            },
+            [&] { return clock.value; });
+        room.join(2, "Bob");
+        room.sit(1, 0);
+        room.sit(2, 1);
+        room.setReady(1, true);
+        room.setReady(2, true);
+        room.startGame(1);
+        for (int i = 0; i < 16 && room.phase() == protocol::RoomPhase::InHand;
+             ++i) {
+            clock.advance(std::chrono::milliseconds(1));
+            room.tick(clock.value);
+        }
+        assert(room.phase() == protocol::RoomPhase::Settled);
+
+        const protocol::RoomState settled = lastState(outbox, 1);
+        PlayerId sittingOutId = kNoPlayer;
+        PlayerId activeId = kNoPlayer;
+        for (const protocol::RoomSeat& seat : settled.seats) {
+            if (seat.sittingOut) sittingOutId = seat.playerId;
+            else activeId = seat.playerId;
+        }
+        assert(sittingOutId != kNoPlayer);
+        assert(activeId != kNoPlayer);
+
+        expectError(protocol::ErrorCode::InvalidRoomState,
+                    "ready while sitting out",
+                    [&] { room.setReady(sittingOutId, true); });
+        room.rebuy(sittingOutId);
+        const protocol::RoomState rebought = lastState(outbox, 1);
+        for (const protocol::RoomSeat& seat : rebought.seats) {
+            if (seat.playerId == sittingOutId) {
+                assert(!seat.sittingOut);
+                assert(!seat.ready);
+            }
+        }
+        room.setReady(sittingOutId, true);
+        room.nextHand(1);
+        assert(room.phase() == protocol::RoomPhase::InHand);
+        const protocol::TableView view = lastTableView(outbox, 1);
+        assert(view.table.players.size() == 2);
+    }
+
     // 断线/重连与宽限期坐出。
     {
         RoomOptions options;

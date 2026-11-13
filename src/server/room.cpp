@@ -111,6 +111,7 @@ void Room::clearSeat(int index) {
     seat.ready = false;
     seat.connected = true;
     seat.isBot = false;
+    seat.sittingOut = false;
     seat.chips = config_.startingChips;
     seat.disconnectedAt.reset();
 }
@@ -228,6 +229,7 @@ void Room::sit(PlayerId playerId, int seatIndex) {
     target.ready = false;
     target.connected = true;
     target.isBot = false;
+    target.sittingOut = chips < 2;
     target.chips = chips;
     target.disconnectedAt.reset();
     cooldowns.lastSeatChange = now;
@@ -260,6 +262,11 @@ void Room::setReady(PlayerId playerId, bool ready) {
     }
 
     Seat& seat = seats_[static_cast<std::size_t>(index)];
+    if (ready && seat.sittingOut) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "re-buy before getting ready");
+    }
     if (seat.ready == ready) {
         return;
     }
@@ -331,6 +338,27 @@ void Room::nextHand(PlayerId playerId) {
     startHand(now());
 }
 
+void Room::rebuy(PlayerId playerId) {
+    requireMember(playerId);
+    requireSeatingPhase();
+    const int index = seatOf(playerId);
+    if (index < 0) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "sit down before re-buying");
+    }
+    Seat& seat = seats_[static_cast<std::size_t>(index)];
+    if (!seat.sittingOut && seat.chips >= 2) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "re-buy is only available after sitting out");
+    }
+    seat.chips = config_.startingChips;
+    seat.sittingOut = false;
+    seat.ready = false;
+    sendState();
+}
+
 void Room::fillBots() {
     if (!config_.fillWithBots) return;
     for (std::size_t i = 0; i < seats_.size(); ++i) {
@@ -350,8 +378,9 @@ bool Room::canStart() const {
     int humans = 0;
     for (const Seat& seat : seats_) {
         if (seat.playerId == kNoPlayer || seat.isBot) continue;
+        if (seat.sittingOut) continue;
         ++humans;
-        if (!seat.connected || !seat.ready) return false;
+        if (!seat.connected || !seat.ready || seat.chips < 2) return false;
     }
     return humans >= 2;
 }
@@ -365,11 +394,10 @@ void Room::startHand(TimePoint now) {
     }
     fillBots();
 
-    // 引擎以 1/2 为盲注；低于大盲的真人若直接发牌会产生负筹码。
-    // 在线 MVP 统一按初始筹码补足，避免短码卡死牌局；Bot 每手补码。
+    // Bot 每手补码；真人筹码不足时已在结算后坐出，需手动重买。
     for (Seat& seat : seats_) {
-        if (seat.playerId == kNoPlayer) continue;
-        if (seat.isBot || seat.chips < 2) {
+        if (seat.playerId == kNoPlayer || seat.sittingOut) continue;
+        if (seat.isBot) {
             seat.chips = config_.startingChips;
         }
     }
@@ -377,7 +405,7 @@ void Room::startHand(TimePoint now) {
     std::vector<SeatSpec> specs;
     std::vector<PlayerId> playerIds;
     for (const Seat& seat : seats_) {
-        if (seat.playerId == kNoPlayer) continue;
+        if (seat.playerId == kNoPlayer || seat.sittingOut) continue;
         specs.push_back({seat.name, seat.chips,
                          seat.isBot ? SeatKind::Bot
                                     : SeatKind::RemoteHuman});
@@ -442,7 +470,12 @@ void Room::onTableSettled(const TableResult& result) {
     for (std::size_t i = 0; i < result.playerIds.size(); ++i) {
         const int index = seatOf(result.playerIds[i]);
         if (index >= 0 && i < result.chips.size()) {
-            seats_[static_cast<std::size_t>(index)].chips = result.chips[i];
+            Seat& seat = seats_[static_cast<std::size_t>(index)];
+            seat.chips = result.chips[i];
+            if (!seat.isBot && seat.chips < 2) {
+                seat.sittingOut = true;
+                seat.ready = false;
+            }
         }
     }
     phase_ = protocol::RoomPhase::Settled;
@@ -546,6 +579,7 @@ protocol::RoomState Room::state() const {
         view.ready = seat.ready;
         view.connected = seat.connected;
         view.isBot = seat.isBot;
+        view.sittingOut = seat.sittingOut;
         state.seats.push_back(std::move(view));
     }
     return state;

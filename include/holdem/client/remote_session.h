@@ -61,6 +61,7 @@ public:
     bool stand();
     bool setReady(bool ready);
     bool startGame();
+    bool rebuy();
     bool submitAction(ACTION action, int amount);
     bool nextHand();
     bool ping();

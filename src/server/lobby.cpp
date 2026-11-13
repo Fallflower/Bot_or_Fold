@@ -197,6 +197,12 @@ void Lobby::dispatch(std::uint64_t connectionId, Session& session,
         room->startGame(session.id);
         return;
     }
+    if (type == protocol::message_type::rebuy) {
+        (void)protocol::parsePayload<protocol::Rebuy>(
+            envelope, protocol::message_type::rebuy);
+        room->rebuy(session.id);
+        return;
+    }
     if (type == protocol::message_type::action) {
         const protocol::PlayerAction message =
             protocol::parsePayload<protocol::PlayerAction>(

@@ -264,7 +264,8 @@ void renderRoom(const client::RemoteView& view) {
         }
         std::cout << "  " << std::right << std::setw(4) << seat.seat << "  "
                   << std::left << std::setw(21) << seat.name
-                  << (seat.ready ? "yes   " : "no    ")
+                  << (seat.sittingOut ? "out   "
+                                      : (seat.ready ? "yes   " : "no    "))
                   << (seat.connected ? "yes   " : "no    ")
                   << (seat.isBot ? "bot" : "-  ")
                   << (seat.playerId == view.playerId ? "  *You" : "")
@@ -710,6 +711,7 @@ enum class UiAction {
     Unready,
     Start,
     Next,
+    Rebuy,
     Status,
     CreateRoom,
     JoinRoom
@@ -746,6 +748,10 @@ std::vector<UiEntry> buildMenu(const client::RemoteView& view) {
     if (waitingPhase) {
         if (!seated) {
             entries.push_back({next++, UiAction::Sit, "Sit down"});
+        } else if (own->sittingOut) {
+            entries.push_back({next++, UiAction::Sit, "Change seat"});
+            entries.push_back({next++, UiAction::Stand, "Stand"});
+            entries.push_back({next++, UiAction::Rebuy, "Re-buy"});
         } else if (!ready) {
             entries.push_back({next++, UiAction::Sit, "Change seat"});
             entries.push_back({next++, UiAction::Stand, "Stand"});
@@ -792,6 +798,11 @@ void executeMenuAction(UiAction action, client::RemoteSession& session,
     case UiAction::Next:
         if (!session.nextHand()) {
             std::cout << "Failed to send next_hand.\n";
+        }
+        break;
+    case UiAction::Rebuy:
+        if (!session.rebuy()) {
+            std::cout << "Failed to send rebuy.\n";
         }
         break;
     case UiAction::Status:

@@ -48,6 +48,8 @@ public:
 
     void startGame(PlayerId playerId);
     void nextHand(PlayerId playerId);
+    // 坐出后手动重买：恢复到初始筹码并取消坐出，需要重新准备。
+    void rebuy(PlayerId playerId);
     void submitAction(PlayerId playerId, std::uint64_t handId,
                       std::uint64_t turnSeq, ACTION action, int amount,
                       const std::string& requestId);
@@ -66,6 +68,7 @@ private:
         bool ready = false;
         bool connected = true;
         bool isBot = false;
+        bool sittingOut = false;
         int chips = 0;
         std::optional<TimePoint> disconnectedAt;
     };

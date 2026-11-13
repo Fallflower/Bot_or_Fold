@@ -533,6 +533,14 @@ void from_json(const json& j, StartGame&) {
     detail::asObject(j, "start_game");
 }
 
+void to_json(json& j, const Rebuy&) {
+    j = json::object();
+}
+
+void from_json(const json& j, Rebuy&) {
+    detail::asObject(j, "rebuy");
+}
+
 void to_json(json& j, const PlayerAction& value) {
     j = json::object();
     j["roomCode"] = value.roomCode;
@@ -604,6 +612,7 @@ void to_json(json& j, const RoomSeat& value) {
     j["ready"] = value.ready;
     j["connected"] = value.connected;
     j["isBot"] = value.isBot;
+    j["sittingOut"] = value.sittingOut;
 }
 
 void from_json(const json& j, RoomSeat& value) {
@@ -615,6 +624,7 @@ void from_json(const json& j, RoomSeat& value) {
     value.ready = detail::boolField(j, "room seat", "ready");
     value.connected = detail::boolField(j, "room seat", "connected");
     value.isBot = detail::boolField(j, "room seat", "isBot");
+    value.sittingOut = detail::boolField(j, "room seat", "sittingOut");
 }
 
 void to_json(json& j, const RoomState& value) {
