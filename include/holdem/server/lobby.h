@@ -9,8 +9,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <mutex>
-#include <random>
 #include <string>
 #include <unordered_map>
 
@@ -19,6 +19,8 @@ namespace holdem::server {
 struct LobbyOptions {
     RoomOptions roomOptions;
     std::size_t maxRooms = 100;
+    // 断线会话在离开房间后保留的时长；到期后 token 失效。
+    std::chrono::milliseconds sessionTtl{60000};
     std::string serverVersion = "0.1.0";
 };
 
@@ -48,6 +50,7 @@ private:
         std::string nickname;
         std::uint64_t connectionId = 0;
         std::string roomCode;
+        std::optional<TimePoint> disconnectedAt;
     };
 
     void handleHello(std::uint64_t connectionId,
@@ -81,7 +84,6 @@ private:
     std::unordered_map<std::string, PlayerId> tokenToPlayer_;
     std::unordered_map<std::string, std::unique_ptr<Room>> rooms_;
     PlayerId nextPlayerId_ = 1;
-    std::mt19937_64 rng_;
 };
 
 } // namespace holdem::server

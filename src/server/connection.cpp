@@ -38,6 +38,11 @@ void Connection::start() {
 
 void Connection::finishThread() {
     if (activeThreads_.fetch_sub(1) == 1) {
+        // 读/写线程都退出后再通知断开，确保 Server::stop() 的
+        // waitClosed() 返回时不会再有线程回调已销毁的 Lobby。
+        std::call_once(closeOnce_, [this] {
+            if (onClose_) onClose_();
+        });
         std::lock_guard<std::mutex> lock(doneMutex_);
         doneCv_.notify_all();
     }
@@ -58,9 +63,6 @@ void Connection::stop() {
     running_ = false;
     socket_.shutdown();
     cv_.notify_all();
-    std::call_once(closeOnce_, [this] {
-        if (onClose_) onClose_();
-    });
 }
 
 void Connection::send(const protocol::Envelope& envelope) {

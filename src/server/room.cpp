@@ -9,6 +9,8 @@ namespace holdem::server {
 
 namespace {
 
+constexpr int kBigBlind = 2;
+
 int remainingMs(TimePoint until, TimePoint now) {
     if (until <= now) return 0;
     return static_cast<int>(
@@ -37,6 +39,12 @@ Room::Room(std::string code, PlayerId ownerId, const std::string& ownerName,
             protocol::ErrorCode::BadRequest,
             "starting chips must cover the big blind");
     }
+    // 引擎的筹码/底池仍使用 int；9 人桌总和必须远低于 INT_MAX。
+    if (config_.startingChips > 100000000) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::BadRequest,
+            "starting chips exceed the supported maximum");
+    }
     if (ownerId_ == kNoPlayer) {
         throw protocol::ProtocolError(
             protocol::ErrorCode::BadRequest,
@@ -59,6 +67,11 @@ int Room::seatOf(PlayerId playerId) const {
         }
     }
     return -1;
+}
+
+bool Room::hasMember(PlayerId playerId) const {
+    return playerId != kNoPlayer
+        && members_.find(playerId) != members_.end();
 }
 
 int Room::seatedHumanCount() const {
@@ -136,6 +149,7 @@ void Room::join(PlayerId playerId, const std::string& name) {
             protocol::ErrorCode::RoomFull, "room has no empty seat");
     }
     members_.emplace(playerId, name);
+    disconnectedMembers_.erase(playerId);
     sendState();
 }
 
@@ -152,6 +166,7 @@ void Room::leave(PlayerId playerId) {
         clearSeat(index);
     }
     members_.erase(playerId);
+    disconnectedMembers_.erase(playerId);
     // 保留 cooldowns_：离开后重新加入同一房间不能重置换座/准备冷却。
     chipStacks_.erase(playerId);
 
@@ -229,7 +244,7 @@ void Room::sit(PlayerId playerId, int seatIndex) {
     target.ready = false;
     target.connected = true;
     target.isBot = false;
-    target.sittingOut = chips < 2;
+    target.sittingOut = chips < kBigBlind;
     target.chips = chips;
     target.disconnectedAt.reset();
     cooldowns.lastSeatChange = now;
@@ -348,7 +363,7 @@ void Room::rebuy(PlayerId playerId) {
             "sit down before re-buying");
     }
     Seat& seat = seats_[static_cast<std::size_t>(index)];
-    if (!seat.sittingOut && seat.chips >= 2) {
+    if (!seat.sittingOut && seat.chips >= kBigBlind) {
         throw protocol::ProtocolError(
             protocol::ErrorCode::InvalidRoomState,
             "re-buy is only available after sitting out");
@@ -380,7 +395,7 @@ bool Room::canStart() const {
         if (seat.playerId == kNoPlayer || seat.isBot) continue;
         if (seat.sittingOut) continue;
         ++humans;
-        if (!seat.connected || !seat.ready || seat.chips < 2) return false;
+        if (!seat.connected || !seat.ready || seat.chips < kBigBlind) return false;
     }
     return humans >= 2;
 }
@@ -426,8 +441,10 @@ void Room::startHand(TimePoint now) {
     rules.smallBlind = 1;
     rules.bigBlind = 2;
     rules.topUpBotsEachHand = true;
-    rules.autoRebuyLocalOnBust = true;
-    rules.autoRebuyRemoteOnBust = true;
+    // 在线房间的真人破产必须留给 Room 标记 sittingOut，由玩家手动 rebuy；
+    // 引擎的自动补码只保留给离线/本地人类路径。
+    rules.autoRebuyLocalOnBust = false;
+    rules.autoRebuyRemoteOnBust = false;
 
     TableConfig tableConfig;
     tableConfig.roomCode = code_;
@@ -454,6 +471,7 @@ void Room::startHand(TimePoint now) {
     phase_ = protocol::RoomPhase::InHand;
     settledAt_.reset();
     nextHandAt_.reset();
+    lastHandResult_.reset();
     sendState();
 
     try {
@@ -473,12 +491,18 @@ void Room::onTableSettled(const TableResult& result) {
         if (index >= 0 && i < result.chips.size()) {
             Seat& seat = seats_[static_cast<std::size_t>(index)];
             seat.chips = result.chips[i];
-            if (!seat.isBot && seat.chips < 2) {
+            if (!seat.isBot && seat.chips < kBigBlind) {
                 seat.sittingOut = true;
                 seat.ready = false;
             }
         }
     }
+    protocol::HandResult handResult;
+    handResult.handId = table_ ? table_->handId() : handNumber_;
+    handResult.result = result.result;
+    handResult.nextHandInMs = static_cast<int>(options_.nextHandDelay.count());
+    lastHandResult_ = std::move(handResult);
+
     phase_ = protocol::RoomPhase::Settled;
     settledAt_ = now();
     nextHandAt_ = *settledAt_ + options_.nextHandDelay;
@@ -500,7 +524,12 @@ void Room::submitAction(PlayerId playerId, std::uint64_t handId,
 
 void Room::disconnect(PlayerId playerId) {
     const int index = seatOf(playerId);
-    if (index < 0) return;
+    if (index < 0) {
+        if (hasMember(playerId)) {
+            disconnectedMembers_[playerId] = now();
+        }
+        return;
+    }
     Seat& seat = seats_[static_cast<std::size_t>(index)];
     if (seat.isBot) return;
     seat.connected = false;
@@ -509,6 +538,7 @@ void Room::disconnect(PlayerId playerId) {
 }
 
 void Room::reconnect(PlayerId playerId) {
+    disconnectedMembers_.erase(playerId);
     const int index = seatOf(playerId);
     if (index < 0) return;
     Seat& seat = seats_[static_cast<std::size_t>(index)];
@@ -527,20 +557,31 @@ void Room::tick(TimePoint now) {
     }
 
     if (phase_ != protocol::RoomPhase::InHand) {
-        bool changed = false;
-        for (std::size_t i = 0; i < seats_.size(); ++i) {
-            Seat& seat = seats_[i];
+        std::vector<PlayerId> expired;
+        for (const Seat& seat : seats_) {
             if (seat.playerId == kNoPlayer || seat.isBot || seat.connected) {
                 continue;
             }
             if (seat.disconnectedAt.has_value()
                 && now >= *seat.disconnectedAt + options_.reconnectGrace) {
-                clearSeat(static_cast<int>(i));
-                changed = true;
+                expired.push_back(seat.playerId);
             }
         }
-        if (changed) {
-            sendState();
+        for (const auto& entry : disconnectedMembers_) {
+            if (now >= entry.second + options_.reconnectGrace) {
+                expired.push_back(entry.first);
+            }
+        }
+        // 宽限期结束视为离开房间：这里必须真正移出成员并转移房主，
+        // 否则房间/会话会无限保留，断线房主也会让房间永久无法开局。
+        for (PlayerId playerId : expired) {
+            if (!hasMember(playerId)) continue;
+            try {
+                leave(playerId);
+            } catch (const std::exception&) {
+                // 单个成员移除失败不能阻断房间调度。
+            }
+            if (closed_) break;
         }
     }
 

@@ -155,6 +155,12 @@ void validatePlayerName(const std::string& name) {
     if (name.empty() || name.size() > 64) {
         fail(ErrorCode::BadRequest, "player name must contain 1..64 bytes");
     }
+    for (unsigned char ch : name) {
+        if (ch < 0x20 || ch == 0x7F) {
+            fail(ErrorCode::BadRequest,
+                 "player name must not contain control characters");
+        }
+    }
 }
 
 void validatePositionText(const std::string& position) {
@@ -471,7 +477,7 @@ void from_json(const json& j, RoomConfig& value) {
         detail::stringField(j, "room config", "mode"));
     value.maxSeats = detail::intField(j, "room config", "maxSeats", 2, 9);
     value.startingChips =
-        detail::intField(j, "room config", "startingChips", 2, 2000000000);
+        detail::intField(j, "room config", "startingChips", 2, 100000000);
     value.fillWithBots = detail::boolField(j, "room config", "fillWithBots");
 }
 
@@ -790,6 +796,9 @@ void to_json(json& j, const Resync& value) {
     if (value.table.has_value()) {
         j["table"] = *value.table;
     }
+    if (value.handResult.has_value()) {
+        j["handResult"] = *value.handResult;
+    }
 }
 
 void from_json(const json& j, Resync& value) {
@@ -798,6 +807,10 @@ void from_json(const json& j, Resync& value) {
     value.table.reset();
     if (j.contains("table") && !j["table"].is_null()) {
         value.table = j["table"].get<TableView>();
+    }
+    value.handResult.reset();
+    if (j.contains("handResult") && !j["handResult"].is_null()) {
+        value.handResult = j["handResult"].get<HandResult>();
     }
 }
 

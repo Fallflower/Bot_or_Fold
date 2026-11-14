@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <string>
@@ -321,6 +322,15 @@ void saveSavedSession() {
     out << "server=" << state.serverAddress << '\n';
     out << "name=" << state.playerName << '\n';
     out << "token=" << state.savedToken << '\n';
+    out.close();
+#if !defined(_WIN32)
+    std::error_code error;
+    std::filesystem::permissions(
+        kSessionFilePath,
+        std::filesystem::perms::owner_read
+            | std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace, error);
+#endif
 }
 
 void clearSavedSession() {

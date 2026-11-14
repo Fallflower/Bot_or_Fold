@@ -346,12 +346,18 @@ int main() {
         Resync resync;
         resync.room = makeRoom("XYZ789", RoomPhase::InHand);
         resync.table = makeView("XYZ789", 9, 4, 4, true);
+        HandResult handResult;
+        handResult.handId = 9;
+        handResult.result.settled = true;
+        resync.handResult = handResult;
         connection->deliver(makeMessage(message_type::resync, resync, "r1"));
         const RemoteView afterResync = session.snapshot();
         assert(afterResync.roomCode == "XYZ789");
         assert(afterResync.phase == SessionPhase::InHand);
         assert(afterResync.table.has_value());
         assert(afterResync.table->meta.handId == 9);
+        assert(afterResync.handResult.has_value());
+        assert(afterResync.handResult->handId == 9);
 
         connection->close();
         assert(session.snapshot().phase == SessionPhase::Disconnected);
@@ -401,6 +407,23 @@ int main() {
             message_type::tableView, view, "t-timer-end"));
         assert(session.actionTimeFraction() < 0.0f);
         assert(session.remainingActionMs() == 0);
+    }
+
+    // resume 被拒绝时退出 Reconnecting 并清空失效 token。
+    {
+        RemoteSession session;
+        FakeConnection* connection = attach(session);
+        session.sendResume("expired-token");
+        connection->deliver(makeMessage(
+            message_type::error,
+            ErrorResponse{ErrorCode::Unauthorized, "unknown token",
+                          std::string("r1")},
+            "e1"));
+        const RemoteView view = session.snapshot();
+        assert(view.phase == SessionPhase::Disconnected);
+        assert(view.sessionToken.empty());
+        assert(view.lastError.has_value());
+        assert(view.lastError->code == ErrorCode::Unauthorized);
     }
 
     // 主动 close() 也应清空房间缓存。

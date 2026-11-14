@@ -207,6 +207,7 @@ struct Pong {
 struct Resync {
     RoomState room;
     std::optional<TableView> table;
+    std::optional<HandResult> handResult;
 };
 
 // ---------------------------------------------------------------------------

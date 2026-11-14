@@ -430,9 +430,13 @@ int main() {
         view.meta = makeMeta();
         view.table = makeTable();
         resync.table = view;
+        resync.handResult = HandResult{17, makeRoundResult(), 5000};
         const Resync value = roundTrip(resync, message_type::resync);
         assert(value.room.roomCode == "ABC123");
         assert(value.table.has_value());
+        assert(value.handResult.has_value());
+        assert(value.handResult->handId == 17);
+        assert(value.handResult->result.settled);
         assertTableEqual(value.table->table, view.table);
     }
     {
@@ -440,6 +444,7 @@ int main() {
         resync.room = makeRoomState();
         const Resync value = roundTrip(resync, message_type::resync);
         assert(!value.table.has_value());
+        assert(!value.handResult.has_value());
     }
 
     // Unknown fields are ignored, unknown message types are preserved.

@@ -82,7 +82,11 @@ int main() {
             *outbox.last(1, protocol::message_type::helloOk),
             protocol::message_type::helloOk);
     assert(alice.playerId != 0);
-    assert(!alice.sessionToken.empty());
+    assert(alice.sessionToken.size() == 43);
+    for (char ch : alice.sessionToken) {
+        assert((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+               || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_');
+    }
 
     lobby.handle(2, protocol::makeMessage(protocol::message_type::hello,
                                           protocol::Hello{"1.0.0", "Bob"},
@@ -229,6 +233,25 @@ int main() {
     assert(resync.table->table.humanPlayerIndex >= 0);
     assert(lobby.sessionCount() == sessionsBeforeResume);
     assert(bob.playerId != 0 && carol.playerId != 0);
+
+    // 断线会话在没有房间后按 TTL 回收，token 随即失效。
+    lobby.handle(5, protocol::makeMessage(
+                        protocol::message_type::hello,
+                        protocol::Hello{"1.0.0", "Dave"}, "h5"));
+    const protocol::HelloOk dave =
+        protocol::parsePayload<protocol::HelloOk>(
+            *outbox.last(5, protocol::message_type::helloOk),
+            protocol::message_type::helloOk);
+    const std::size_t sessionsBeforeExpiry = lobby.sessionCount();
+    lobby.disconnect(5);
+    clock.value += std::chrono::milliseconds(61000);
+    lobby.tick(clock.value);
+    assert(lobby.sessionCount() + 1 == sessionsBeforeExpiry);
+    lobby.handle(6, protocol::makeMessage(
+                        protocol::message_type::resume,
+                        protocol::Resume{dave.sessionToken, 0}, "resume-expired"));
+    expectError(6, outbox, protocol::ErrorCode::Unauthorized,
+                "resume-expired");
 
     return 0;
 }

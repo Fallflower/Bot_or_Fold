@@ -153,7 +153,7 @@ bool parseOnlineOptions(int argc, char** argv, OnlineOptions& options,
             }
         } else if (argument == "--chips") {
             int chips = 0;
-            if (!parseInt(next("--chips"), 2, 2000000000, chips)) {
+            if (!parseInt(next("--chips"), 2, 100000000, chips)) {
                 error = "invalid --chips";
                 return false;
             }
@@ -594,7 +594,7 @@ void createRoomFlow(client::RemoteSession& session) {
 
     int chips = 200;
     if (!readLine("Starting chips (default 200): ", line)) return;
-    if (!line.empty() && !parseInt(line, 2, 2000000000, chips)) {
+    if (!line.empty() && !parseInt(line, 2, 100000000, chips)) {
         std::cout << "Invalid chip amount.\n";
         return;
     }

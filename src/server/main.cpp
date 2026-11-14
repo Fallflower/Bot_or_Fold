@@ -1,3 +1,5 @@
+#include "card.h"
+#include "handType_.h"
 #include "holdem/server/hand_history.h"
 #include "holdem/server/server.h"
 #include "resource_locator.h"
@@ -5,6 +7,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -31,6 +34,7 @@ void printUsage(const char* program) {
         << "  --next-hand-delay-ms MS     Delay before the next hand\n"
         << "  --bot-delay-ms MS           Bot decision delay\n"
         << "  --reconnect-grace-ms MS     Disconnect grace period\n"
+        << "  --session-ttl-ms MS         Disconnected session/token TTL\n"
         << "  --seat-switch-cooldown-ms MS\n"
         << "  --ready-cancel-cooldown-ms MS\n"
         << "  --re-ready-cooldown-ms MS\n"
@@ -119,6 +123,13 @@ int main(int argc, char** argv) {
             }
             options.lobby.roomOptions.botActionDelay =
                 std::chrono::milliseconds(value);
+        } else if (argument == "--session-ttl-ms") {
+            long long value = 0;
+            if (!parseInteger(next("--session-ttl-ms"), value)) {
+                std::cerr << "invalid --session-ttl-ms\n";
+                return 2;
+            }
+            options.lobby.sessionTtl = std::chrono::milliseconds(value);
         } else if (argument == "--reconnect-grace-ms") {
             long long value = 0;
             if (!parseInteger(next("--reconnect-grace-ms"), value)) {
@@ -164,7 +175,24 @@ int main(int argc, char** argv) {
                   << handHistory->path() << '\n';
     }
     if (!resourceRoot.empty()) {
+        std::error_code resourcesError;
+        if (!std::filesystem::is_directory(resourceRoot, resourcesError)) {
+            std::cerr << "invalid --resources directory: " << resourceRoot
+                      << '\n';
+            return 2;
+        }
         holdem::resources::setResourceRoot(resourceRoot);
+    }
+
+    const std::string standardRanker =
+        holdem::resources::locate("resources/card5_dic_zipped.bin").string();
+    const std::string shortRanker = holdem::resources::locate(
+        "resources/card5_dic_zipped_shortdeck.bin").string();
+    if (!ensureAdvancedRanker<CARDNUM>(standardRanker)
+        || !ensureAdvancedRanker<SHORT_CARDNUM>(shortRanker)) {
+        std::cerr << "failed to load hand ranker resources: "
+                  << standardRanker << ", " << shortRanker << '\n';
+        return 1;
     }
 
     std::signal(SIGINT, handleSignal);

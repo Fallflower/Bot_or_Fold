@@ -158,6 +158,27 @@ int main() {
     assert(settled.handResult->handId == firstHand);
     assert(settled.handResult->result.settled);
 
+    // 结算阶段断线重连：resync 必须补发 hand_result。
+    const std::uint64_t settledAliceId = alice.snapshot().playerId;
+    const std::string settledToken = alice.snapshot().sessionToken;
+    alice.close();
+    assert(waitUntil([&] {
+               return roomHasSeat(bob.snapshot(), settledAliceId, false, true);
+           },
+           5s));
+    assert(alice.connect("127.0.0.1", port, &connectError));
+    assert(alice.sendResume(settledToken));
+    assert(waitUntil([&] {
+               const RemoteView view = alice.snapshot();
+               return view.phase == SessionPhase::InRoom
+                   && view.room.has_value()
+                   && view.room->phase == protocol::RoomPhase::Settled
+                   && view.table.has_value()
+                   && view.handResult.has_value();
+           },
+           5s));
+    assert(alice.snapshot().handResult->handId == firstHand);
+
     // 房主开始下一手。
     assert(alice.nextRound());
     assert(waitUntil([&] {

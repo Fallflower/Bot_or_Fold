@@ -1,7 +1,10 @@
 #include "holdem/server/lobby.h"
 
+#include <array>
 #include <chrono>
+#include <fstream>
 #include <iomanip>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -9,11 +12,62 @@
 
 namespace holdem::server {
 
+namespace {
+
+void fillSecureBytes(unsigned char* data, std::size_t size) {
+#if !defined(_WIN32)
+    std::ifstream random("/dev/urandom", std::ios::binary);
+    if (random) {
+        random.read(reinterpret_cast<char*>(data),
+                    static_cast<std::streamsize>(size));
+        if (random.gcount() == static_cast<std::streamsize>(size)) {
+            return;
+        }
+    }
+#endif
+    std::random_device device;
+    for (std::size_t i = 0; i < size; ++i) {
+        data[i] = static_cast<unsigned char>(device() & 0xFFu);
+    }
+}
+
+std::uint64_t secureRandomU64() {
+    std::array<unsigned char, 8> bytes{};
+    fillSecureBytes(bytes.data(), bytes.size());
+    std::uint64_t value = 0;
+    for (unsigned char byte : bytes) {
+        value = (value << 8) | byte;
+    }
+    return value;
+}
+
+std::string base64Url(const unsigned char* data, std::size_t size) {
+    static constexpr char kAlphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string result;
+    result.reserve((size * 4 + 2) / 3);
+    std::uint32_t buffer = 0;
+    int bits = 0;
+    for (std::size_t i = 0; i < size; ++i) {
+        buffer = (buffer << 8) | data[i];
+        bits += 8;
+        while (bits >= 6) {
+            bits -= 6;
+            result.push_back(kAlphabet[(buffer >> bits) & 0x3Fu]);
+        }
+    }
+    if (bits > 0) {
+        result.push_back(kAlphabet[(buffer << (6 - bits)) & 0x3Fu]);
+    }
+    return result;
+}
+
+} // namespace
+
 Lobby::Lobby(LobbyOptions options, SendFn send, NowFn now)
     : options_(std::move(options)),
       send_(std::move(send)),
-      now_(std::move(now)),
-      rng_(std::random_device{}()) {
+      now_(std::move(now)) {
     if (!now_) now_ = defaultNow;
 }
 
@@ -120,14 +174,22 @@ void Lobby::handleResume(std::uint64_t connectionId,
         connectionToPlayer_.erase(session.connectionId);
     }
     session.connectionId = connectionId;
+    session.disconnectedAt.reset();
     connectionToPlayer_[connectionId] = playerId;
 
     Room* room = roomFor(session);
+    if (room != nullptr && !room->hasMember(playerId)) {
+        session.roomCode.clear();
+        room = nullptr;
+    }
     if (room != nullptr) {
         room->reconnect(playerId);
         protocol::Resync resync;
         resync.room = room->state();
         resync.table = room->tableViewFor(playerId);
+        if (room->phase() == protocol::RoomPhase::Settled) {
+            resync.handResult = room->lastHandResult();
+        }
         sendToConnection(
             connectionId,
             protocol::makeMessage(protocol::message_type::resync, resync,
@@ -266,7 +328,7 @@ void Lobby::createRoom(Session& session,
     } while (rooms_.find(code) != rooms_.end());
 
     RoomOptions roomOptions = options_.roomOptions;
-    roomOptions.seedBase = rng_();
+    roomOptions.seedBase = secureRandomU64();
 
     auto room = std::make_unique<Room>(
         code, session.id, session.nickname, message.config, roomOptions,
@@ -353,6 +415,7 @@ void Lobby::disconnect(std::uint64_t connectionId) {
     if (session == sessions_.end()) return;
     if (session->second.connectionId != connectionId) return;
     session->second.connectionId = 0;
+    session->second.disconnectedAt = now_();
     if (Room* room = roomFor(session->second)) {
         room->disconnect(playerId);
     }
@@ -379,6 +442,27 @@ void Lobby::tick(TimePoint now) {
             }
         }
     }
+
+    // 房间可能在宽限期后移除了成员；清理悬空的 roomCode，并回收
+    // 断线且已不在任何房间中的过期会话与令牌。
+    for (auto it = sessions_.begin(); it != sessions_.end();) {
+        Session& session = it->second;
+        if (!session.roomCode.empty()) {
+            const auto room = rooms_.find(session.roomCode);
+            if (room == rooms_.end()
+                || !room->second->hasMember(session.id)) {
+                session.roomCode.clear();
+            }
+        }
+        if (session.connectionId == 0 && session.roomCode.empty()
+            && session.disconnectedAt.has_value()
+            && now >= *session.disconnectedAt + options_.sessionTtl) {
+            tokenToPlayer_.erase(session.token);
+            it = sessions_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 std::size_t Lobby::roomCount() const {
@@ -392,11 +476,9 @@ std::size_t Lobby::sessionCount() const {
 }
 
 std::string Lobby::makeToken() {
-    std::ostringstream stream;
-    stream << std::hex << std::setfill('0')
-           << std::setw(16) << (rng_() & 0xFFFFFFFFFFFFFFFFULL)
-           << std::setw(16) << (rng_() & 0xFFFFFFFFFFFFFFFFULL);
-    return stream.str();
+    std::array<unsigned char, 32> bytes{};
+    fillSecureBytes(bytes.data(), bytes.size());
+    return base64Url(bytes.data(), bytes.size());
 }
 
 std::string Lobby::makeRoomCode() {
@@ -406,7 +488,7 @@ std::string Lobby::makeRoomCode() {
     std::string code;
     code.reserve(6);
     for (int i = 0; i < 6; ++i) {
-        code.push_back(kAlphabet[rng_() % kAlphabetSize]);
+        code.push_back(kAlphabet[secureRandomU64() % kAlphabetSize]);
     }
     return code;
 }

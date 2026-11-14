@@ -33,6 +33,7 @@ public:
     bool closed() const { return closed_; }
     int seatOf(PlayerId playerId) const;
     int seatedHumanCount() const;
+    bool hasMember(PlayerId playerId) const;
 
     // 房间成员（含未入座）操作。
     void join(PlayerId playerId, const std::string& name);
@@ -60,6 +61,8 @@ public:
 
     protocol::RoomState state() const;
     std::optional<protocol::TableView> tableViewFor(PlayerId playerId) const;
+    // 最近一手结算结果；重连 resync 时补发，避免丢失结算画面。
+    std::optional<protocol::HandResult> lastHandResult() const { return lastHandResult_; }
 
 private:
     struct Seat {
@@ -102,6 +105,8 @@ private:
     std::vector<Seat> seats_;
     std::unordered_map<PlayerId, std::string> members_;
     std::unordered_map<PlayerId, Cooldowns> cooldowns_;
+    // 尚未入座就断线的成员；宽限期到期后从房间移除。
+    std::unordered_map<PlayerId, TimePoint> disconnectedMembers_;
     // 玩家离座/断线坐出时保留筹码，重新入座不会重置为初始筹码。
     std::unordered_map<PlayerId, int> chipStacks_;
     protocol::RoomPhase phase_ = protocol::RoomPhase::Waiting;
@@ -111,6 +116,7 @@ private:
     std::uint64_t handNumber_ = 0;
     std::optional<TimePoint> settledAt_;
     std::optional<TimePoint> nextHandAt_;
+    std::optional<protocol::HandResult> lastHandResult_;
 };
 
 } // namespace holdem::server

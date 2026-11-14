@@ -2,6 +2,7 @@
 
 #include "holdem/client/tcp_client_connection.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <exception>
@@ -22,8 +23,8 @@ struct RemoteSession::Impl {
     mutable std::mutex mutex;
     std::condition_variable cv;
     RemoteView state;
-    std::unique_ptr<IClientConnection> connection;
-    std::uint64_t nextRequest = 1;
+    std::shared_ptr<IClientConnection> connection;
+    std::atomic<std::uint64_t> nextRequest{1};
     // 结算时服务端先发 room_state(Settled)，再发最终 table_view；
     // 暂存前者，等最终牌桌视图到达后一次性应用，避免中间出现
     // “Settled 房间 + 进行中牌桌”的不一致画面。
@@ -51,12 +52,17 @@ struct RemoteSession::Impl {
     }
 
     std::string nextRequestId() {
-        return "c" + std::to_string(nextRequest++);
+        return "c" + std::to_string(nextRequest.fetch_add(1));
     }
 
     bool sendEnvelope(const protocol::Envelope& envelope) {
-        if (!connection || !connection->connected()) return false;
-        return connection->send(envelope);
+        std::shared_ptr<IClientConnection> active;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            active = connection;
+        }
+        if (!active || !active->connected()) return false;
+        return active->send(envelope);
     }
 
     template<typename T>
@@ -122,7 +128,7 @@ void RemoteSession::Impl::onMessage(
                 actionBudgetMs = 0;
             }
             state.table = resync.table;
-            state.handResult.reset();
+            state.handResult = resync.handResult;
             state.lastError.reset();
             const bool inHand =
                 resync.room.phase == protocol::RoomPhase::InHand
@@ -208,6 +214,21 @@ void RemoteSession::Impl::onMessage(
             state.lastError =
                 protocol::parsePayload<protocol::ErrorResponse>(
                     envelope, protocol::message_type::error);
+            if (state.phase == SessionPhase::Reconnecting
+                && state.lastError->code
+                    == protocol::ErrorCode::Unauthorized) {
+                // resume 被拒绝意味着 token 已失效；清掉会话缓存并退出
+                // Reconnecting，避免客户端永久卡在重连状态。
+                pendingRoom.reset();
+                state.room.reset();
+                state.table.reset();
+                state.roomCode.clear();
+                state.handResult.reset();
+                actionDeadline = {};
+                actionBudgetMs = 0;
+                state.sessionToken.clear();
+                state.phase = SessionPhase::Disconnected;
+            }
         } else if (type == protocol::message_type::pong) {
             state.lastPong = protocol::parsePayload<protocol::Pong>(
                 envelope, protocol::message_type::pong);
@@ -237,22 +258,19 @@ bool RemoteSession::connect(const std::string& host, std::uint16_t port,
 
 void RemoteSession::attach(std::unique_ptr<IClientConnection> connection) {
     if (!connection) return;
+    std::shared_ptr<IClientConnection> next(std::move(connection));
 
-    std::unique_ptr<IClientConnection> old;
+    std::shared_ptr<IClientConnection> old;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         old = std::move(impl_->connection);
-    }
-    if (old) old->close();
-
-    {
-        std::lock_guard<std::mutex> lock(impl_->mutex);
-        impl_->connection = std::move(connection);
+        impl_->connection = next;
         impl_->state.phase = SessionPhase::Connecting;
         ++impl_->state.generation;
     }
+    if (old) old->close();
     impl_->cv.notify_all();
-    impl_->connection->start(
+    next->start(
         [this](const protocol::Envelope& envelope) {
             impl_->onMessage(envelope);
         },
@@ -260,7 +278,7 @@ void RemoteSession::attach(std::unique_ptr<IClientConnection> connection) {
 }
 
 void RemoteSession::close() {
-    std::unique_ptr<IClientConnection> connection;
+    std::shared_ptr<IClientConnection> connection;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         connection = std::move(impl_->connection);

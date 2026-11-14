@@ -306,12 +306,30 @@ int main() {
         room.setReady(1, true);
         room.setReady(2, true);
         room.startGame(1);
-        for (int i = 0; i < 16 && room.phase() == protocol::RoomPhase::InHand;
-             ++i) {
-            clock.advance(std::chrono::milliseconds(1));
-            room.tick(clock.value);
+        // 双方全部跟注到摊牌，确保输家筹码真正归零（而不是弃牌剩 1）。
+        for (int guard = 0;
+             guard < 32 && room.phase() == protocol::RoomPhase::InHand;
+             ++guard) {
+            bool acted = false;
+            for (PlayerId id : {PlayerId{1}, PlayerId{2}}) {
+                const protocol::TableView view = lastTableView(outbox, id);
+                if (!view.table.awaitingHumanAction) continue;
+                room.submitAction(id, view.meta.handId, view.meta.turnSeq,
+                                  CALL, 0, "");
+                acted = true;
+                break;
+            }
+            if (!acted) break;
         }
         assert(room.phase() == protocol::RoomPhase::Settled);
+        bool sawZeroChips = false;
+        for (PlayerId id : {PlayerId{1}, PlayerId{2}}) {
+            const protocol::TableView view = lastTableView(outbox, id);
+            for (const PlayerSnapshot& player : view.table.players) {
+                if (player.chips == 0) sawZeroChips = true;
+            }
+        }
+        assert(sawZeroChips);
 
         const protocol::RoomState settled = lastState(outbox, 1);
         PlayerId sittingOutId = kNoPlayer;
@@ -354,8 +372,10 @@ int main() {
             },
             [&] { return clock.value; });
         room.join(2, "Bob");
+        room.join(3, "Carol");
         room.sit(1, 0);
         room.sit(2, 1);
+        room.sit(3, 2);
         room.disconnect(2);
         assert(!lastState(outbox, 1).seats[1].connected);
         room.reconnect(2);
@@ -364,6 +384,18 @@ int main() {
         room.disconnect(2);
         room.tick(clock.value);
         assert(room.seatOf(2) == -1);
+        assert(!room.hasMember(2));
+
+        // 房主断线宽限到期后转移给仍在房间的真人；最后一人离开后关闭。
+        room.disconnect(1);
+        room.tick(clock.value);
+        assert(room.hasMember(3));
+        assert(!room.hasMember(1));
+        assert(room.ownerId() == 3);
+        room.disconnect(3);
+        room.tick(clock.value);
+        assert(room.closed());
+        assert(!room.hasMember(3));
     }
 
     // 行动超时自动推进、结算、房主开始下一手。
