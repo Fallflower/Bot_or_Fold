@@ -111,6 +111,32 @@ build/Bot or Fold.exe
 cmake --build build --target run_gui
 ```
 
+### 本地多人联调
+
+一条命令启动 1 个服务端、3 个 GUI 客户端和 1 个 CLI 客户端：
+
+```bash
+cmake --build build --target run_demo
+```
+
+或直接运行脚本：
+
+```bash
+scripts/run_local_match.sh --port 7777
+```
+
+三个 GUI 的设置页会预填 Online、服务器地址和玩家名（Alice/Bob/Carol），
+CLI 以 Dave 启动并打开在独立终端中。任选一个客户端创建房间，其余客户端
+输入房号加入即可。每次运行的日志、HandHistory 和 GUI 会话文件都存放在
+独立临时目录，不会互相覆盖；`Ctrl+C` 会统一关闭服务端和客户端。
+
+常用选项：
+
+```bash
+scripts/run_local_match.sh --help
+scripts/run_local_match.sh --port 7800 --gui-names A,B,C --cli-name D
+```
+
 ## 多平台发布构建
 
 GitHub Actions 工作流可手动构建四个平台，也会在推送 `v*` tag 时创建

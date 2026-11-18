@@ -473,4 +473,14 @@ if(HOLDEM_BUILD_GUI)
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         USES_TERMINAL
     )
+
+    if(HOLDEM_BUILD_CLI AND HOLDEM_BUILD_SERVER)
+        add_custom_target(run_demo
+            COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_local_match.sh"
+                    --build-dir "${CMAKE_BINARY_DIR}"
+            DEPENDS holdem_gui holdem_cli holdem_server
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+            USES_TERMINAL
+        )
+    endif()
 endif()

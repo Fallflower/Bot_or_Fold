@@ -313,11 +313,14 @@ std::string roomPhaseText(holdem::protocol::RoomPhase phase) {
     return "Unknown";
 }
 
-constexpr const char* kSessionFilePath = "holdem_session.txt";
+const char* sessionFilePath() {
+    const char* path = std::getenv("HOLDEM_SESSION_FILE");
+    return path != nullptr && *path != '\0' ? path : "holdem_session.txt";
+}
 
 void saveSavedSession() {
     if (state.savedToken.empty()) return;
-    std::ofstream out(kSessionFilePath, std::ios::trunc);
+    std::ofstream out(sessionFilePath(), std::ios::trunc);
     if (!out) return;
     out << "server=" << state.serverAddress << '\n';
     out << "name=" << state.playerName << '\n';
@@ -326,7 +329,7 @@ void saveSavedSession() {
 #if !defined(_WIN32)
     std::error_code error;
     std::filesystem::permissions(
-        kSessionFilePath,
+        sessionFilePath(),
         std::filesystem::perms::owner_read
             | std::filesystem::perms::owner_write,
         std::filesystem::perm_options::replace, error);
@@ -335,13 +338,35 @@ void saveSavedSession() {
 
 void clearSavedSession() {
     state.savedToken.clear();
-    std::remove(kSessionFilePath);
+    std::remove(sessionFilePath());
+}
+
+void applyDemoEnvironment() {
+    static bool applied = false;
+    if (applied) return;
+    applied = true;
+    if (const char* value = std::getenv("BOT_OR_FOLD_ONLINE")) {
+        if (std::string(value) == "1" || std::string(value) == "true") {
+            state.onlineSelected = true;
+        }
+    }
+    if (const char* value = std::getenv("BOT_OR_FOLD_SERVER")) {
+        state.serverAddress = value;
+    }
+    if (const char* value = std::getenv("BOT_OR_FOLD_NAME")) {
+        state.playerName = value;
+    }
+    if (const char* value = std::getenv("BOT_OR_FOLD_ROOM")) {
+        state.onlineSelected = true;
+        state.onlineCreate = 1;
+        state.joinCode = value;
+    }
 }
 
 void loadSavedSession() {
     if (state.savedSessionLoaded) return;
     state.savedSessionLoaded = true;
-    std::ifstream in(kSessionFilePath);
+    std::ifstream in(sessionFilePath());
     if (!in) return;
     std::string line;
     std::string server;
@@ -2962,6 +2987,7 @@ const DslAppConfig& dslAppConfig() {
 
 void compose(eui::Ui& ui, const eui::Screen& screen) {
     loadSavedSession();
+    applyDemoEnvironment();
     if (state.onlineActive) ensureOnlineProgress();
 
     ControllerView view = activeFrontend().view();
