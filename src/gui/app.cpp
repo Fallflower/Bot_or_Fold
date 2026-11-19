@@ -2157,62 +2157,113 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                         width - dealerSize * table_layout::kDealerRightOffsetRatio,
                         -dealerSize * table_layout::kDealerTopOffsetRatio)
                     .size(dealerSize, dealerSize).color(kGold).radius(dealerSize * 0.5f)
-                    .border(1.0f, kText).build();
+                    .border(1.0f, kText).zIndex(30).build();
                 ui.text(id + ".dealer.text").position(
                         width - dealerSize * table_layout::kDealerRightOffsetRatio,
                         -dealerSize * table_layout::kDealerTopOffsetRatio)
                     .size(dealerSize, dealerSize).text("D")
                     .fontSize(dealerSize * 0.50f).lineHeight(dealerSize * 0.62f)
                     .color(kBackground).horizontalAlign(eui::HorizontalAlign::Center)
-                    .verticalAlign(eui::VerticalAlign::Center).build();
+                    .verticalAlign(eui::VerticalAlign::Center).zIndex(30).build();
             }
 
             if (actionTimeFraction >= 0.0f) {
-                // 从上方中点开始顺时针绘制剩余部分：时间减少时缺口从
-                // 中点逆时针扩张，最后收束回上方中点。
+                // 沿信息框自身的圆角矩形边界生成细密路径段：
+                // 从上方中点顺时针铺满，时间减少时缺口从中点逆时针扩张，
+                // 最后收束回上方中点。这样进度条与信息框完全贴合，
+                // 而不是外扩一圈直角边框。
                 const float fraction = std::clamp(actionTimeFraction, 0.0f, 1.0f);
                 const eui::Color timerColor = fraction > 0.5f
                     ? kGreenHover
                     : (fraction > 0.2f ? kGold : kRedHover);
-                const float outset = 3.0f;
-                const float left = -outset;
-                const float top = -outset;
-                const float barWidth = width + outset * 2.0f;
-                const float barHeight = height + outset * 2.0f;
                 const float thickness = 3.0f;
-                const float perimeter = 2.0f * (barWidth + barHeight);
-                float remaining = perimeter * fraction;
-                struct Segment {
-                    float x;
-                    float y;
+                const float inset = thickness * 0.5f;
+                const float left = inset;
+                const float top = inset;
+                const float right = width - inset;
+                const float bottom = height - inset;
+                const float outerRadius = std::min(
+                    9.0f, std::min(width, height) * 0.25f);
+                const float radius = std::max(0.0f, outerRadius - inset);
+                const float pi = 3.14159265358979323846f;
+                struct TimerPiece {
+                    float startX;
+                    float startY;
+                    float angle;
                     float length;
-                    bool horizontal;
-                    bool forward;
                 };
-                const Segment segments[] = {
-                    {left + barWidth * 0.5f, top, barWidth * 0.5f, true, true},
-                    {left + barWidth - thickness, top, barHeight, false, true},
-                    {left, top + barHeight - thickness,
-                     barWidth, true, false},
-                    {left, top, barHeight, false, false},
-                    {left, top, barWidth * 0.5f, true, true},
-                };
-                int segmentIndex = 0;
-                for (const Segment& segment : segments) {
-                    if (remaining <= 0.5f) break;
-                    const float used = std::min(remaining, segment.length);
-                    float x = segment.x;
-                    float y = segment.y;
-                    float w = segment.horizontal ? used : thickness;
-                    float h = segment.horizontal ? thickness : used;
-                    if (!segment.forward) {
-                        if (segment.horizontal) x += segment.length - used;
-                        else y += segment.length - used;
+                std::vector<TimerPiece> pieces;
+                const auto addLine = [&](float x0, float y0,
+                                         float x1, float y1) {
+                    const float dx = x1 - x0;
+                    const float dy = y1 - y0;
+                    const float length = std::sqrt(dx * dx + dy * dy);
+                    const int count = std::max(
+                        1, static_cast<int>(std::ceil(length / 12.0f)));
+                    const float angle = std::atan2(dy, dx);
+                    for (int i = 0; i < count; ++i) {
+                        const float t = static_cast<float>(i)
+                            / static_cast<float>(count);
+                        pieces.push_back({x0 + dx * t, y0 + dy * t,
+                                          angle, length
+                                              / static_cast<float>(count)});
                     }
-                    ui.rect(id + ".timer." + std::to_string(segmentIndex++))
-                        .position(x, y).size(w, h)
-                        .color(timerColor).radius(std::min(1.5f, used * 0.5f))
-                        .zIndex(25).build();
+                };
+                const auto addArc = [&](float cx, float cy, float r,
+                                        float from, float to) {
+                    constexpr int kSteps = 6;
+                    const float step = (to - from) / static_cast<float>(kSteps);
+                    for (int i = 0; i < kSteps; ++i) {
+                        const float mid = from
+                            + (static_cast<float>(i) + 0.5f) * step;
+                        const float startAngle = mid - step * 0.5f;
+                        pieces.push_back({
+                            cx + r * std::cos(startAngle),
+                            cy + r * std::sin(startAngle),
+                            mid + pi * 0.5f,
+                            std::max(0.5f, r * std::abs(step)),
+                        });
+                    }
+                };
+
+                const float centerX = width * 0.5f;
+                addLine(centerX, top, right - radius, top);
+                addArc(right - radius, top + radius, radius, -pi * 0.5f, 0.0f);
+                addLine(right, top + radius, right, bottom - radius);
+                addArc(right - radius, bottom - radius, radius, 0.0f, pi * 0.5f);
+                addLine(right - radius, bottom, left + radius, bottom);
+                addArc(left + radius, bottom - radius, radius,
+                       pi * 0.5f, pi);
+                addLine(left, bottom - radius, left, top + radius);
+                addArc(left + radius, top + radius, radius, pi, pi * 1.5f);
+                addLine(left + radius, top, centerX, top);
+
+                float perimeter = 0.0f;
+                for (const TimerPiece& piece : pieces) {
+                    perimeter += piece.length;
+                }
+                float remaining = perimeter * fraction;
+                for (std::size_t i = 0; i < pieces.size(); ++i) {
+                    if (remaining <= 0.01f) break;
+                    const TimerPiece& piece = pieces[i];
+                    const float used = std::min(remaining, piece.length);
+                    const float dirX = std::cos(piece.angle);
+                    const float dirY = std::sin(piece.angle);
+                    const float centerPieceX = piece.startX + dirX * used * 0.5f;
+                    const float centerPieceY = piece.startY + dirY * used * 0.5f;
+                    if (used > 0.4f) {
+                        // 轻微重叠避免旋转小段之间出现抗锯齿缝隙。
+                        const float drawLength = used + 1.0f;
+                        ui.rect(id + ".timer." + std::to_string(i))
+                            .position(centerPieceX - drawLength * 0.5f,
+                                      centerPieceY - thickness * 0.5f)
+                            .size(drawLength, thickness)
+                            .rotate(piece.angle)
+                            .transformOrigin(0.5f, 0.5f)
+                            .color(timerColor)
+                            .radius(0.5f)
+                            .zIndex(25).build();
+                    }
                     remaining -= used;
                 }
             }

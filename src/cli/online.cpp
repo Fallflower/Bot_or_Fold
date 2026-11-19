@@ -42,6 +42,7 @@ struct OnlineOptions {
     std::string name = "Player";
     std::string room;
     bool create = false;
+    bool configSpecified = false;
     protocol::RoomConfig config;
     bool color = true;
     bool plain = false;
@@ -140,13 +141,16 @@ bool parseOnlineOptions(int argc, char** argv, OnlineOptions& options,
                 return false;
             }
             options.config.maxSeats = seats;
+            options.configSpecified = true;
         } else if (argument == "--mode") {
             const std::string mode = next("--mode");
             if (mode == "standard") {
                 options.config.mode = GameMode::Standard;
+                options.configSpecified = true;
             } else if (mode == "short" || mode == "short_deck"
                        || mode == "shortdeck") {
                 options.config.mode = GameMode::ShortDeck;
+                options.configSpecified = true;
             } else {
                 error = "invalid --mode";
                 return false;
@@ -158,8 +162,10 @@ bool parseOnlineOptions(int argc, char** argv, OnlineOptions& options,
                 return false;
             }
             options.config.startingChips = chips;
+            options.configSpecified = true;
         } else if (argument == "--bots") {
             options.config.fillWithBots = true;
+            options.configSpecified = true;
         } else if (argument == "--no-color") {
             options.color = false;
         } else if (argument == "--plain") {
@@ -579,13 +585,9 @@ int choiceSubmenu(const std::vector<MenuEntry>& entries,
 
 void createRoomFlow(client::RemoteSession& session) {
     std::string line;
-    int seats = 2;
-    if (!readLine("Seats (2-9, default 2): ", line)) return;
-    if (!line.empty() && !parseInt(line, 2, 9, seats)) {
-        std::cout << "Invalid seat count.\n";
-        return;
-    }
 
+    // 与 GUI 一致：先收集创建房间的参数，最后才创建房间；
+    // 入座是创建成功之后的独立步骤。
     const int modeChoice = choiceSubmenu(
         {{'1', "Standard"}, {'2', "Short Deck"}}, "12\x1b");
     if (modeChoice == 27 || std::tolower(modeChoice) == 'q') return;
@@ -603,9 +605,16 @@ void createRoomFlow(client::RemoteSession& session) {
         {{'1', "No bots"}, {'2', "Fill with bots"}}, "12\x1b");
     if (botsChoice == 27 || std::tolower(botsChoice) == 'q') return;
 
+    int capacity = 2;
+    if (!readLine("Room capacity (2-9, default 2): ", line)) return;
+    if (!line.empty() && !parseInt(line, 2, 9, capacity)) {
+        std::cout << "Invalid room capacity.\n";
+        return;
+    }
+
     protocol::RoomConfig config;
     config.mode = mode;
-    config.maxSeats = seats;
+    config.maxSeats = capacity;
     config.startingChips = chips;
     config.fillWithBots = botsChoice == '2';
     if (!session.createRoom(config)) {
@@ -881,10 +890,15 @@ int runOnlineCli(int argc, char** argv) {
     }
 
     if (options.create) {
-        if (!session.createRoom(options.config)) {
-            std::cerr << "failed to send create_room\n";
-            session.close();
-            return 1;
+        if (options.configSpecified) {
+            if (!session.createRoom(options.config)) {
+                std::cerr << "failed to send create_room\n";
+                session.close();
+                return 1;
+            }
+        } else {
+            // 与 GUI 一致：先确定房间参数，再由房主真正创建，最后才落座。
+            createRoomFlow(session);
         }
     } else if (!options.room.empty()) {
         if (!session.joinRoom(options.room)) {
