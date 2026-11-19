@@ -582,6 +582,15 @@ int main() {
                     "short room code");
         expectError(ErrorCode::BadRequest,
                     [&] {
+                        (void)parsePayload<Hello>(
+                            decodePayload(
+                                R"({"clientVersion":"1","nickname":"A\nB"})",
+                                message_type::hello),
+                            message_type::hello);
+                    },
+                    "nickname with control character");
+        expectError(ErrorCode::BadRequest,
+                    [&] {
                         (void)parsePayload<Sit>(
                             decodePayload(R"({"seat":9})",
                                           message_type::sit),
@@ -615,6 +624,24 @@ int main() {
                             message_type::action);
                     },
                     "missing amount");
+        expectError(ErrorCode::BadRequest,
+                    [&] {
+                        (void)parsePayload<Sit>(
+                            decodePayload(
+                                R"({"seat":18446744073709551615})",
+                                message_type::sit),
+                            message_type::sit);
+                    },
+                    "unsigned overflow in int field");
+        expectError(ErrorCode::BadRequest,
+                    [&] {
+                        (void)parsePayload<Sit>(
+                            decodePayload(
+                                R"({"seat":9223372036854775808})",
+                                message_type::sit),
+                            message_type::sit);
+                    },
+                    "int64 overflow in int field");
         expectError(ErrorCode::BadRequest,
                     [&] {
                         (void)parsePayload<RoomState>(

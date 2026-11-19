@@ -2,6 +2,10 @@
 
 #include <cassert>
 #include <random>
+#include <type_traits>
+
+static_assert(!std::is_copy_constructible_v<BotPlayer<CARDNUM>>);
+static_assert(!std::is_move_constructible_v<BotPlayer<CARDNUM>>);
 
 int main() {
     std::mt19937_64 rng(0x123456789ULL);

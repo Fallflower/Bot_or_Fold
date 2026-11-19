@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cassert>
 #include <stdexcept>
+#include <type_traits>
+
+static_assert(!std::is_default_constructible_v<Game<CARDNUM>>);
 
 int main() {
     const HandTypeDisplayData pairDisplay = HandType<CARDNUM>{
@@ -40,9 +43,11 @@ int main() {
     assert(!initial.players[1].handType.has_value());
 
     const DecisionRequest firstDecision = game.decisionRequest();
-    assert(firstDecision.playerIndex == 0);
-    assert(firstDecision.human);
-    assert(firstDecision.maxRaise == initial.players[0].chips);
+    // 单挑时 dealer 兼小盲，preflop 由 dealer（此处座位 1）先行动。
+    assert(firstDecision.playerIndex == 1);
+    assert(!firstDecision.human);
+    assert(firstDecision.maxRaise
+           == initial.players[firstDecision.playerIndex].chips);
 
     bool rejectedInvalidRaise = false;
     try {
@@ -80,16 +85,17 @@ int main() {
     assert(!nextRound.players[1].cards[0].visible);
 
     Game<CARDNUM> foldedGame(
-        position, 200, HumanPlayer<CARDNUM>("Human", 200), 0);
+        position, 200, HumanPlayer<CARDNUM>("Human", 200), 1);
+    // 单挑时 dealer/SB 是人类；翻前面对大盲直接弃牌。
     foldedGame.submitAction({FOLD, 0});
     const TableSnapshot foldedShowdown = foldedGame.snapshot();
     assert(foldedShowdown.roundEnded);
-    assert(foldedShowdown.players[0].folded);
+    assert(foldedShowdown.players[1].folded);
     // 弃牌者仍能看到自己的底牌；无人跟注时最后赢家不亮牌。
-    assert(foldedShowdown.players[0].cards[0].visible);
-    assert(foldedShowdown.players[0].handType.has_value());
-    assert(!foldedShowdown.players[1].cards[0].visible);
-    assert(!foldedShowdown.players[1].handType.has_value());
+    assert(foldedShowdown.players[1].cards[0].visible);
+    assert(foldedShowdown.players[1].handType.has_value());
+    assert(!foldedShowdown.players[0].cards[0].visible);
+    assert(!foldedShowdown.players[0].handType.has_value());
 
     // 盲注按实际筹码扣除；耗尽筹码的盲注立即 all-in，不再等待行动。
     {
@@ -212,7 +218,7 @@ int main() {
 
     Position botFirstPosition(2, 1);
     Game<CARDNUM> botFirstGame(
-        botFirstPosition, 200, HumanPlayer<CARDNUM>("Human", 200), 1);
+        botFirstPosition, 200, HumanPlayer<CARDNUM>("Human", 200), 0);
     assert(!botFirstGame.isHumanTurn());
     const int botIndex = botFirstGame.decisionRequest().playerIndex;
     botFirstGame.advanceBot();

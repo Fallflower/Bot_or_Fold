@@ -300,6 +300,17 @@ void TableActor::submitAction(PlayerId playerId, std::uint64_t handId,
                               std::uint64_t turnSeq, ACTION action,
                               int amount, const std::string& requestId,
                               TimePoint now) {
+    // ACK 重放必须先于“本手已结束/已结算”的状态检查，否则最后一个
+    // 动作在结算后重传只能拿到 InvalidRoomState。
+    if (!requestId.empty()) {
+        const auto duplicate =
+            recentAcks_.find(ackKey(playerId, requestId));
+        if (duplicate != recentAcks_.end()) {
+            sendAck(playerId, requestId, duplicate->second);
+            return;
+        }
+    }
+
     if (!session_ || !inHand_ || settled_) {
         throw protocol::ProtocolError(
             protocol::ErrorCode::InvalidRoomState,
@@ -316,15 +327,6 @@ void TableActor::submitAction(PlayerId playerId, std::uint64_t handId,
         throw protocol::ProtocolError(
             protocol::ErrorCode::StaleTurn,
             "action references an old hand");
-    }
-
-    if (!requestId.empty()) {
-        const auto duplicate =
-            recentAcks_.find(ackKey(playerId, requestId));
-        if (duplicate != recentAcks_.end()) {
-            sendAck(playerId, requestId, duplicate->second);
-            return;
-        }
     }
 
     if (turnSeq != turnSeq_) {

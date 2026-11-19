@@ -25,6 +25,7 @@ struct RemoteSession::Impl {
     RemoteView state;
     std::shared_ptr<IClientConnection> connection;
     std::atomic<std::uint64_t> nextRequest{1};
+    std::uint64_t connectionGeneration = 0;
     // 结算时服务端先发 room_state(Settled)，再发最终 table_view；
     // 暂存前者，等最终牌桌视图到达后一次性应用，避免中间出现
     // “Settled 房间 + 进行中牌桌”的不一致画面。
@@ -75,8 +76,9 @@ struct RemoteSession::Impl {
         }
     }
 
-    void onMessage(const protocol::Envelope& envelope);
-    void onClosed();
+    void onMessage(const protocol::Envelope& envelope,
+                   std::uint64_t generation);
+    void onClosed(std::uint64_t generation);
 
     void setError(const std::string& message) {
         state.lastError = protocol::ErrorResponse{
@@ -84,16 +86,18 @@ struct RemoteSession::Impl {
     }
 };
 
-void RemoteSession::Impl::onClosed() {
+void RemoteSession::Impl::onClosed(std::uint64_t generation) {
     std::lock_guard<std::mutex> lock(mutex);
+    if (generation != connectionGeneration) return;
     state.phase = SessionPhase::Disconnected;
     ++state.generation;
     cv.notify_all();
 }
 
 void RemoteSession::Impl::onMessage(
-    const protocol::Envelope& envelope) {
+    const protocol::Envelope& envelope, std::uint64_t generation) {
     std::lock_guard<std::mutex> lock(mutex);
+    if (generation != connectionGeneration) return;
     try {
         const std::string& type = envelope.type;
         if (type == protocol::message_type::helloOk) {
@@ -261,20 +265,22 @@ void RemoteSession::attach(std::unique_ptr<IClientConnection> connection) {
     std::shared_ptr<IClientConnection> next(std::move(connection));
 
     std::shared_ptr<IClientConnection> old;
+    std::uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         old = std::move(impl_->connection);
         impl_->connection = next;
         impl_->state.phase = SessionPhase::Connecting;
+        generation = ++impl_->connectionGeneration;
         ++impl_->state.generation;
     }
     if (old) old->close();
     impl_->cv.notify_all();
     next->start(
-        [this](const protocol::Envelope& envelope) {
-            impl_->onMessage(envelope);
+        [this, generation](const protocol::Envelope& envelope) {
+            impl_->onMessage(envelope, generation);
         },
-        [this] { impl_->onClosed(); });
+        [this, generation] { impl_->onClosed(generation); });
 }
 
 void RemoteSession::close() {
@@ -282,6 +288,7 @@ void RemoteSession::close() {
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         connection = std::move(impl_->connection);
+        ++impl_->connectionGeneration;
         impl_->state.phase = SessionPhase::Disconnected;
         // 主动关闭意味着当前会话结束；清空房间缓存，避免下一次
         // 建房/加入时把旧房间状态误认为新会话的状态。

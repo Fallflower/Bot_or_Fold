@@ -316,7 +316,6 @@ void Lobby::dispatch(std::uint64_t connectionId, Session& session,
 void Lobby::createRoom(Session& session,
                        const protocol::CreateRoom& message,
                        const std::string& requestId) {
-    leaveCurrentRoom(session);
     if (rooms_.size() >= options_.maxRooms) {
         throw protocol::ProtocolError(
             protocol::ErrorCode::RoomFull, "server room limit reached");
@@ -330,6 +329,8 @@ void Lobby::createRoom(Session& session,
     RoomOptions roomOptions = options_.roomOptions;
     roomOptions.seedBase = secureRandomU64();
 
+    // 先构造并验证新房间，成功后再退出旧房间，避免创建失败把玩家
+    // 从原房间踢出。
     auto room = std::make_unique<Room>(
         code, session.id, session.nickname, message.config, roomOptions,
         [this](PlayerId playerId, const protocol::Envelope& envelope) {
@@ -337,6 +338,7 @@ void Lobby::createRoom(Session& session,
         },
         now_);
 
+    leaveCurrentRoom(session);
     Room* roomPtr = room.get();
     session.roomCode = code;
     rooms_.emplace(code, std::move(room));
@@ -357,6 +359,14 @@ void Lobby::joinRoom(Session& session, const protocol::JoinRoom& message,
     if (target == rooms_.end()) {
         throw protocol::ProtocolError(
             protocol::ErrorCode::RoomNotFound, "room does not exist");
+    }
+    if (target->second->closed()) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::RoomNotFound, "room is closed");
+    }
+    if (!target->second->canJoin(session.id)) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::RoomFull, "room is full");
     }
     leaveCurrentRoom(session);
     target->second->join(session.id, session.nickname);

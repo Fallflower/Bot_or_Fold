@@ -48,28 +48,19 @@ std::uint64_t randomSeed() {
 
 template<typename NumT>
 void Game<NumT>::init_game() {
-    chips = new int*[playerNum];
+    chips = new int*[playerNum]();
     for (int i = 0; i < playerNum; i++)
         chips[i] = new int[4]{0};
 
-    ftag = new bool[playerNum];
-    for (int i = 0; i < playerNum; i++)
-        ftag[i] = false;
-
-    ctag = new bool[playerNum];
-    for (int i = 0; i < playerNum; i++)
-        ctag[i] = false;
-
-    atag = new bool[playerNum];
-    for (int i = 0; i < playerNum; i++)
-        atag[i] = false;
-
-    raiseRights = new bool[playerNum];
+    ftag = new bool[playerNum]();
+    ctag = new bool[playerNum]();
+    atag = new bool[playerNum]();
+    raiseRights = new bool[playerNum]();
     for (int i = 0; i < playerNum; i++)
         raiseRights[i] = true;
     lastFullRaiseSize = rules_.bigBlind;
 
-    active = (dealer + 3) % playerNum;
+    active = playerNum == 2 ? dealer : (dealer + 3) % playerNum;
 }
 
 template<typename NumT>
@@ -136,7 +127,8 @@ void Game<NumT>::init_blinds() {
 
     // 盲注直接耗尽筹码的座位已经 all-in，不能成为行动者；
     // 若所有座位都无法行动，直接进入结算（公共牌在 settleRound 前揭示）。
-    active = (dealer + 3) % playerNum;
+    // 单挑时按钮兼小盲，翻前由按钮先行动；其余人数从 dealer+3 开始。
+    active = playerNum == 2 ? dealer : (dealer + 3) % playerNum;
     int skipped = 0;
     while (skipped < playerNum
            && (ftag[active] || atag[active])) {
@@ -366,18 +358,6 @@ std::vector<SidePot> Game<NumT>::calculateSidePots() const {
 }
 
 template<typename NumT>
-Game<NumT>::Game(int pn, int d)
-    : playerNum(pn), inic(0), localViewSeat_(-1), dealer(d), stateCode(0),
-      pos(pn, d), rules_{}, rng_(randomSeed()), raiseCount(0) {
-    if (playerNum < 2 || playerNum > maxSeatsForDeck<NumT>()) {
-        throw Error(102, "System Error: unsupported player count for deck");
-    }
-    init_game();
-    deck_.shuffle(rng_);
-    deck_.deal(playerNum, hands);
-}
-
-template<typename NumT>
 Game<NumT>::Game(const Position& p, const int& c,
                  const HumanPlayer<NumT>& hp, const int& hppi)
     : Game(legacyRules(c),
@@ -412,34 +392,53 @@ Game<NumT>::Game(const TableRules& rules, std::vector<SeatSpec> seats,
         throw Error(102, "System Error: initial chips must cover the big blind");
     }
 
-    init_game();
-    init_players(seats);
-    init_blinds();
-    deck_.shuffle(rng_);
-    deck_.deal(playerNum, hands);
-    if (isEnd()) deck_.setShow(stateCode);
-    if (localViewSeat_ >= 0) {
-        hands[localViewSeat_][0].show = 1;
-        hands[localViewSeat_][1].show = 1;
-    }
-    if constexpr (std::is_same_v<NumT, CARDNUM>) {
-        if (!ensureAdvancedRanker<NumT>("resources/card5_dic_zipped.bin"))
-            throw Error(101, "System Error: failed to load standard ranker data");
-    } else if constexpr (std::is_same_v<NumT, SHORT_CARDNUM>) {
-        if (!ensureAdvancedRanker<NumT>("resources/card5_dic_zipped_shortdeck.bin"))
-            throw Error(101, "System Error: failed to load short-deck ranker data");
+    try {
+        init_game();
+        init_players(seats);
+        init_blinds();
+        deck_.shuffle(rng_);
+        deck_.deal(playerNum, hands);
+        if (isEnd()) deck_.setShow(stateCode);
+        if (localViewSeat_ >= 0) {
+            hands[localViewSeat_][0].show = 1;
+            hands[localViewSeat_][1].show = 1;
+        }
+        if constexpr (std::is_same_v<NumT, CARDNUM>) {
+            if (!ensureAdvancedRanker<NumT>("resources/card5_dic_zipped.bin"))
+                throw Error(101, "System Error: failed to load standard ranker data");
+        } else if constexpr (std::is_same_v<NumT, SHORT_CARDNUM>) {
+            if (!ensureAdvancedRanker<NumT>("resources/card5_dic_zipped_shortdeck.bin"))
+                throw Error(101, "System Error: failed to load short-deck ranker data");
+        }
+    } catch (...) {
+        // 构造函数抛出时析构函数不会运行，手动回收 RAII 之外的原生数组。
+        releaseArrays();
+        throw;
     }
 }
 
 template<typename NumT>
-Game<NumT>::~Game() {
-    for (int i = 0; i < playerNum; i++)
-        delete[] chips[i];
-    delete[] chips;
+void Game<NumT>::releaseArrays() {
+    if (chips != nullptr) {
+        for (int i = 0; i < playerNum; i++) {
+            delete[] chips[i];
+        }
+        delete[] chips;
+        chips = nullptr;
+    }
     delete[] ftag;
+    ftag = nullptr;
     delete[] ctag;
+    ctag = nullptr;
     delete[] atag;
+    atag = nullptr;
     delete[] raiseRights;
+    raiseRights = nullptr;
+}
+
+template<typename NumT>
+Game<NumT>::~Game() {
+    releaseArrays();
 }
 
 
@@ -876,10 +875,21 @@ RoundResult Game<NumT>::settleRound() {
         potResult.winners = getWinners(sidePot.eligiblePlayers);
         if (potResult.winners.empty()) continue;
 
+        // 奇数筹码从按钮左手第一位赢家开始逐人分配，而不是按座位
+        // 编号把全部余数给第一个人。
+        const int firstLeftOfDealer = (dealer + 1) % playerNum;
+        std::sort(potResult.winners.begin(), potResult.winners.end(),
+                  [firstLeftOfDealer, count = playerNum](int left, int right) {
+            const int leftOrder =
+                (left - firstLeftOfDealer + count) % count;
+            const int rightOrder =
+                (right - firstLeftOfDealer + count) % count;
+            return leftOrder < rightOrder;
+        });
         const int share = sidePot.amount / static_cast<int>(potResult.winners.size());
         const int remainder = sidePot.amount - share * static_cast<int>(potResult.winners.size());
         for (size_t i = 0; i < potResult.winners.size(); i++) {
-            const int award = share + (i == 0 ? remainder : 0);
+            const int award = share + (static_cast<int>(i) < remainder ? 1 : 0);
             const int winner = potResult.winners[i];
             players[winner]->addChips(award);
             potResult.awards.push_back({winner, award});

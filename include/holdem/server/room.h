@@ -34,6 +34,8 @@ public:
     int seatOf(PlayerId playerId) const;
     int seatedHumanCount() const;
     bool hasMember(PlayerId playerId) const;
+    // 非破坏性入房预检：已在本房、容量和空位。
+    bool canJoin(PlayerId playerId) const;
 
     // 房间成员（含未入座）操作。
     void join(PlayerId playerId, const std::string& name);

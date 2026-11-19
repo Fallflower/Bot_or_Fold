@@ -206,11 +206,17 @@ int main() {
 
     // 继续用 CALL/CHECK 打完这手牌。
     int steps = 0;
+    PlayerId lastPlayer = kNoPlayer;
+    std::uint64_t lastTurn = 0;
+    std::string lastRequest;
     while (!actor.isSettled() && steps++ < 100) {
         const PlayerId active = activePlayer(outbox, {11, 22, 33});
         assert(active != kNoPlayer);
-        actor.submitAction(active, actor.handId(), actor.turnSeq(), CALL, 0,
-                           "auto-" + std::to_string(steps), clock.value);
+        lastPlayer = active;
+        lastTurn = actor.turnSeq();
+        lastRequest = "auto-" + std::to_string(steps);
+        actor.submitAction(active, actor.handId(), lastTurn, CALL, 0,
+                           lastRequest, clock.value);
     }
     assert(actor.isSettled());
     assert(steps < 100);
@@ -225,6 +231,14 @@ int main() {
     assert(finalView.has_value());
     assert(finalView->table.roundEnded);
     assert(!actor.tableViewFor(999).has_value());
+
+    // 结算后重放最后一个动作，仍应返回原 ACK。
+    const std::size_t acksBeforeReplay =
+        outbox.count(lastPlayer, protocol::message_type::actionAck);
+    actor.submitAction(lastPlayer, actor.handId(), lastTurn, CALL, 0,
+                       lastRequest, clock.value);
+    assert(outbox.count(lastPlayer, protocol::message_type::actionAck)
+           == acksBeforeReplay + 1);
 
     expectError(protocol::ErrorCode::InvalidRoomState, "action after settle",
                 [&] {
@@ -272,7 +286,7 @@ int main() {
             {"Human", 200, SeatKind::RemoteHuman},
         };
         config.playerIds = {kBotIdBase, 22};
-        config.dealerIndex = 1;  // active seat 0 = bot
+        config.dealerIndex = 0;  // 单挑：dealer/SB = 座位 0，翻前 bot 先行动
         config.handId = 1;
         config.seed = 0x2222;
         config.botActionDelay = std::chrono::milliseconds(10);

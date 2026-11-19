@@ -360,6 +360,11 @@ std::optional<TcpListener> TcpListener::bindAndListen(
             ::close(socket);
             continue;
         }
+        if (socket >= FD_SETSIZE) {
+            lastError = "listener fd exceeds FD_SETSIZE";
+            ::close(socket);
+            continue;
+        }
 #endif
         configureSocket(static_cast<std::uintptr_t>(socket));
         actualPort = socketPort(static_cast<std::uintptr_t>(socket));

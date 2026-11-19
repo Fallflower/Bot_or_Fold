@@ -141,7 +141,7 @@ int main() {
         // pair + 2 kickers
         auto r = HandType<N>::evaluate({
             C(_8,SUIT::SPA), C(_8,SUIT::HEA), C(A,SUIT::CLU), C(_3,SUIT::DIA)});
-        check("4 cards: pair 8, kicker A", ONE_PAIR, {_8, A}, r);
+        check("4 cards: pair 8, kickers A,3", ONE_PAIR, {_8, A, _3}, r);
     }
     {
         // pair + multiple singles (7 cards, best kicker used)
@@ -149,14 +149,14 @@ int main() {
             C(J,SUIT::SPA), C(J,SUIT::CLU),
             C(A,SUIT::DIA), C(K,SUIT::HEA), C(_9,SUIT::SPA),
             C(_5,SUIT::CLU), C(_3,SUIT::DIA)});
-        check("7 cards: pair J, kicker A", ONE_PAIR, {J, A}, r);
+        check("7 cards: pair J, kickers A,K,9", ONE_PAIR, {J, A, K, _9}, r);
     }
     {
         // pair in middle, kickers above and below
         auto r = HandType<N>::evaluate({
             C(_7,SUIT::SPA), C(_7,SUIT::DIA),
             C(_2,SUIT::CLU), C(_4,SUIT::HEA), C(_T,SUIT::SPA)});
-        check("5 cards: pair 7, kicker T", ONE_PAIR, {_7, _T}, r);
+        check("5 cards: pair 7, kickers T,4,2", ONE_PAIR, {_7, _T, _4, _2}, r);
     }
 
     // ------------------------------------------------------------------
@@ -235,15 +235,15 @@ int main() {
         auto r = HandType<N>::evaluate({
             C(_6,SUIT::SPA), C(_6,SUIT::DIA), C(_6,SUIT::HEA),
             C(A,SUIT::CLU), C(K,SUIT::SPA), C(Q,SUIT::DIA), C(_2,SUIT::HEA)});
-        check("7 cards: trips 6, kicker A", THREE_OF_A_KIND, {_6, A, K, Q, _2}, r);
+        check("7 cards: trips 6, kickers A,K", THREE_OF_A_KIND, {_6, A, K}, r);
     }
     {
         // trips + multiple singles, no pair → trips, not FH
         auto r = HandType<N>::evaluate({
             C(J,SUIT::SPA), C(J,SUIT::DIA), C(J,SUIT::HEA),
             C(A,SUIT::CLU), C(K,SUIT::SPA), C(_T,SUIT::DIA), C(_2,SUIT::HEA)});
-        check("7 cards: trips J + A,K,T,2 → trips J, kicker A",
-              THREE_OF_A_KIND, {J, A, K, _T, _2}, r);
+        check("7 cards: trips J + A,K,T,2 → trips J, kickers A,K",
+              THREE_OF_A_KIND, {J, A, K}, r);
     }
 
     // ------------------------------------------------------------------
@@ -465,7 +465,7 @@ int main() {
         auto r = HandType<SN>::evaluate({
             CS(s9,SUIT::SPA), CS(s9,SUIT::DIA),
             CS(sA,SUIT::CLU), CS(sK,SUIT::HEA), CS(s7,SUIT::SPA)});
-        checkShort("5 cards: pair 9, kicker A", ONE_PAIR, {s9, sA}, r);
+        checkShort("5 cards: pair 9, kickers A,K,7", ONE_PAIR, {s9, sA, sK, s7}, r);
     }
 
     // ------------------------------------------------------------------

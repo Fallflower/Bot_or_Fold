@@ -36,6 +36,12 @@ Position::Position(int pn, int di) : dealer(di), playerNum(pn) {
 }
 
 int Position::find(const std::string& s) const {
+    // 单挑时按钮兼小盲：dealer 是 SB，另一位是 BB。
+    if (playerNum == 2) {
+        if (s == " S B ") return dealer;
+        if (s == " B B ") return (dealer + 1) % 2;
+        return playerNum;
+    }
     for (int i = 0; i < playerNum; i++)
         if (s == poss[i])
             return (i + dealer + 1) % playerNum;

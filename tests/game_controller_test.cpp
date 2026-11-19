@@ -16,16 +16,17 @@ int main() {
     standard.playerName = "Human";
     standard.playerCount = 2;
     standard.initialChips = 200;
-    standard.humanPlayerIndex = 0;
+    standard.humanPlayerIndex = 1;
     standard.mode = GameMode::Standard;
     assert(controller.startGame(standard));
 
     ControllerView current = controller.view();
     assert(current.hasGame);
-    assert(current.state == ControllerState::WaitingForHuman);
     assert(current.table.players.size() == 2);
-    assert(current.table.players[0].cards[0].visible);
-    assert(!current.table.players[1].cards[0].visible);
+    assert(current.table.players[1].cards[0].visible);
+    assert(!current.table.players[0].cards[0].visible);
+    // 单挑时 dealer 兼小盲；人类在座位 1，翻前先行动。
+    assert(current.state == ControllerState::WaitingForHuman);
 
     assert(!controller.submitHumanAction({RAISE, current.table.decision.chipsToCall}));
     assert(controller.view().state == ControllerState::Error);
@@ -55,13 +56,19 @@ int main() {
     shortDeck.mode = GameMode::ShortDeck;
     assert(controller.startGame(shortDeck));
     current = controller.view();
-    assert(current.state == ControllerState::BotThinking);
+    assert(current.state == ControllerState::WaitingForHuman);
     assert(current.table.players[1].cards[0].visible);
     assert(current.table.players[1].cards[0].rank >= 4);
     assert(!current.table.players[0].cards[0].visible);
 
-    assert(controller.advanceBot());
+    assert(controller.submitHumanAction({CALL, 0}));
     current = controller.view();
+    for (int guard = 0;
+         guard < 8 && current.state == ControllerState::BotThinking;
+         ++guard) {
+        assert(controller.advanceBot());
+        current = controller.view();
+    }
     assert(current.state == ControllerState::WaitingForHuman
            || current.state == ControllerState::RoundFinished);
     assert(current.table.players[0].hasLastAction);

@@ -23,6 +23,12 @@ public:
     BotPlayer(const std::string &name, int startingChips, std::mt19937_64& rng)
         : Player<NumT>(name, startingChips), rng_(&rng) {}
 
+    // Bot 持有指向自身或外部 RNG 的指针，复制/移动会造成悬垂关联。
+    BotPlayer(const BotPlayer&) = delete;
+    BotPlayer& operator=(const BotPlayer&) = delete;
+    BotPlayer(BotPlayer&&) = delete;
+    BotPlayer& operator=(BotPlayer&&) = delete;
+
     ACTION makeAction(const gameInfo<NumT>& info, int &betAmount) override;
 
 private:

@@ -38,17 +38,18 @@ private:
 
     int active;     // index: active player
     int lastBet;    // index: the last player who bet
-    int **chips;    // [playerNum, 4] chips commitment of each player at each round
-    bool *ftag;     // fold tags
-    bool *ctag;     // check tags
-    bool *atag;     // all-in tags
-    bool *raiseRights; // 当前街每个座位是否仍有再加注权
+    int **chips = nullptr; // [playerNum, 4] chips commitment of each player at each round
+    bool *ftag = nullptr;  // fold tags
+    bool *ctag = nullptr;  // check tags
+    bool *atag = nullptr;  // all-in tags
+    bool *raiseRights = nullptr; // 当前街每个座位是否仍有再加注权
     int lastFullRaiseSize; // 当前街最近一次完整加注幅度
     int raiseCount; // 当前轮的加注次数（0=none\blind, 1=open, 2=3-bet, ...)
     bool roundSettled = false;
     RoundResult roundResult_;
 
     void init_game();
+    void releaseArrays();
     void reset_tags();
     void init_players(const std::vector<SeatSpec>& seats);
     void init_blinds();
@@ -83,7 +84,6 @@ private:
     std::vector<int> checkWinner(const std::vector<std::vector<Card<NumT>>>& hands, const std::vector<Card<NumT>>& publicCards) const; // 判断特定输入的玩家手牌组合下的赢家
     std::vector<int> getWinners(const std::vector<int>& eligiblePlayers) const;  // 计算 eligiblePlayers 中的赢家
 public:
-    Game(int pn = 3, int d = 0);
     // 离线兼容构造：一个本地真人 + 其余 Bot。
     Game(const Position& posInfo, const int& initialChips, const HumanPlayer<NumT>& humanPlayer, const int &humanPlayerPosIndex);
     // 服务端/多真人构造：座位类型、规则、庄家与随机种子全部显式传入。

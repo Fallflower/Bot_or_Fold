@@ -363,6 +363,19 @@ int main() {
         assert(session.snapshot().phase == SessionPhase::Disconnected);
     }
 
+    // 替换连接时旧连接的关闭回调不能把新连接的 Connecting 状态覆盖。
+    {
+        RemoteSession session;
+        (void)attach(session);
+        FakeConnection* second = attach(session);
+        // 旧连接在 attach 时同步触发 onClosed；代次检查必须使其
+        // 不能覆盖新连接的 Connecting 状态。
+        assert(session.snapshot().phase == SessionPhase::Connecting);
+        second->deliver(makeMessage(
+            message_type::helloOk, HelloOk{22, "new", "0.1.0"}, "new"));
+        assert(session.snapshot().playerId == 22);
+    }
+
     // 新连接收到 hello_ok 时清空上一会话缓存的房间，
     // 避免“建房 -> 离开 -> 再建房”后仍对旧房间入座。
     {

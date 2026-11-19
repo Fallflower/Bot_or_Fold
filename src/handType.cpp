@@ -248,8 +248,11 @@ HandType<NumT> HandType<NumT>::evaluate(const std::vector<Card<NumT>>& cards) { 
     if (flush) {std::sort(flushCards.rbegin(), flushCards.rend()); return {FLUSH, flushCards}; }
     if (straight) return {STRAIGHT, {straiNum}};
     if (trible == 1) {
-        highNum.insert(highNum.begin(), triNum[0]);
-        return {THREE_OF_A_KIND, highNum};
+        std::vector<NumT> keys = {triNum[0]};
+        for (std::size_t i = 0; i < highNum.size() && i < 2; ++i) {
+            keys.push_back(highNum[i]);
+        }
+        return {THREE_OF_A_KIND, keys};
     }
     if (pair >=2 ) {// 两队牌型，可能是第三对做kicker，可能无kicker(6张牌成3对)
         std::optional<NumT> kicker;
@@ -264,8 +267,9 @@ HandType<NumT> HandType<NumT>::evaluate(const std::vector<Card<NumT>>& cards) { 
     }
     if (pair == 1) {
         std::vector<NumT> kt = {pairNum[0]};
-        if (highNum.size() > 0)
-            kt.push_back(highNum[0]);
+        for (std::size_t i = 0; i < highNum.size() && i < 3; ++i) {
+            kt.push_back(highNum[i]);
+        }
         return {ONE_PAIR, kt};
     }
     return {HIGH_CARD, highNum};

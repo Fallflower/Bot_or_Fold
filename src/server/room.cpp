@@ -85,6 +85,15 @@ bool Room::hasMember(PlayerId playerId) const {
         && members_.find(playerId) != members_.end();
 }
 
+bool Room::canJoin(PlayerId playerId) const {
+    if (closed_) return false;
+    if (hasMember(playerId)) return true;
+    if (static_cast<int>(members_.size()) >= config_.maxSeats) return false;
+    return std::any_of(
+        seats_.begin(), seats_.end(),
+        [](const Seat& seat) { return seat.playerId == kNoPlayer; });
+}
+
 int Room::seatedHumanCount() const {
     int count = 0;
     for (const Seat& seat : seats_) {
@@ -550,6 +559,13 @@ void Room::submitAction(PlayerId playerId, std::uint64_t handId,
                         const std::string& requestId) {
     requireMember(playerId);
     if (phase_ != protocol::RoomPhase::InHand || !table_) {
+        // 结算后仍把请求交给 TableActor 做 ACK 重放；非重复请求
+        // 会由它返回 InvalidRoomState。
+        if (phase_ == protocol::RoomPhase::Settled && table_) {
+            table_->submitAction(playerId, handId, turnSeq, action, amount,
+                                 requestId, now());
+            return;
+        }
         throw protocol::ProtocolError(
             protocol::ErrorCode::InvalidRoomState,
             "no hand is in progress");
@@ -584,6 +600,27 @@ void Room::reconnect(PlayerId playerId) {
 }
 
 void Room::tick(TimePoint now) {
+    // 离房后为防绕过冷却而保留的条目，在全部期限结束后回收，
+    // 避免长寿房间随历史身份数无限增长。
+    for (auto it = cooldowns_.begin(); it != cooldowns_.end();) {
+        if (hasMember(it->first)) {
+            ++it;
+            continue;
+        }
+        const Cooldowns& cooldowns = it->second;
+        const bool seatActive = cooldowns.lastSeatChange.has_value()
+            && now < *cooldowns.lastSeatChange + options_.seatSwitchCooldown;
+        const bool cancelActive = cooldowns.readySetAt.has_value()
+            && now < *cooldowns.readySetAt + options_.readyCancelCooldown;
+        const bool readyActive = cooldowns.readyCancelledAt.has_value()
+            && now < *cooldowns.readyCancelledAt + options_.reReadyCooldown;
+        if (seatActive || cancelActive || readyActive) {
+            ++it;
+        } else {
+            it = cooldowns_.erase(it);
+        }
+    }
+
     if (table_ && phase_ == protocol::RoomPhase::InHand) {
         try {
             table_->tick(now);

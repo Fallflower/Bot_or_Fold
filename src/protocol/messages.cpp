@@ -64,7 +64,19 @@ std::int64_t integerField(const json& value, const char* context,
     }
     std::int64_t result = 0;
     try {
-        result = field.get<std::int64_t>();
+        if (field.is_number_unsigned()) {
+            const std::uint64_t value = field.get<std::uint64_t>();
+            // 先按无符号值判断，避免 unsigned 超出 INT64_MAX 后窄化为负数。
+            if (maximum < 0
+                || value > static_cast<std::uint64_t>(maximum)) {
+                fail(ErrorCode::BadRequest,
+                     std::string("field '") + key + "' in " + context
+                         + " is out of range");
+            }
+            result = static_cast<std::int64_t>(value);
+        } else {
+            result = field.get<std::int64_t>();
+        }
     } catch (const json::exception& error) {
         fail(ErrorCode::BadRequest,
              std::string("invalid field '") + key + "' in " + context + ": "
@@ -145,12 +157,6 @@ void validateRoomCode(const std::string& code) {
     }
 }
 
-void validateNickname(const std::string& nickname) {
-    if (nickname.empty() || nickname.size() > 64) {
-        fail(ErrorCode::BadRequest, "nickname must contain 1..64 bytes");
-    }
-}
-
 void validatePlayerName(const std::string& name) {
     if (name.empty() || name.size() > 64) {
         fail(ErrorCode::BadRequest, "player name must contain 1..64 bytes");
@@ -161,6 +167,10 @@ void validatePlayerName(const std::string& name) {
                  "player name must not contain control characters");
         }
     }
+}
+
+void validateNickname(const std::string& nickname) {
+    validatePlayerName(nickname);
 }
 
 void validatePositionText(const std::string& position) {
