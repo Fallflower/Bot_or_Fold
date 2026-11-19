@@ -366,6 +366,23 @@ if(BUILD_TESTING)
     target_compile_options(protocol_transport_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME protocol_transport COMMAND protocol_transport_test)
 
+    add_executable(bot_overflow_test tests/bot_overflow_test.cpp)
+    target_link_libraries(bot_overflow_test PRIVATE holdem_core)
+    target_compile_options(bot_overflow_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME bot_overflow COMMAND bot_overflow_test)
+
+    add_executable(server_limits_test tests/server_limits_test.cpp)
+    target_link_libraries(server_limits_test PRIVATE holdem_server_lib)
+    target_compile_options(server_limits_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME server_limits COMMAND server_limits_test)
+    set_tests_properties(server_limits PROPERTIES TIMEOUT 20)
+
+    add_executable(connection_lifecycle_test tests/connection_lifecycle_test.cpp)
+    target_link_libraries(connection_lifecycle_test PRIVATE holdem_server_lib)
+    target_compile_options(connection_lifecycle_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME connection_lifecycle COMMAND connection_lifecycle_test)
+    set_tests_properties(connection_lifecycle PROPERTIES TIMEOUT 20)
+
     add_executable(hand_history_test tests/hand_history_test.cpp)
     target_link_libraries(hand_history_test PRIVATE holdem_server_lib)
     target_compile_options(hand_history_test PRIVATE ${HOLDEM_CXX_FLAGS})
@@ -439,6 +456,9 @@ if(BUILD_TESTING)
         protocol_transport_test
         room_rules_test
         hand_history_test
+        connection_lifecycle_test
+        server_limits_test
+        bot_overflow_test
         table_flow_test
         lobby_test
         server_integration_test

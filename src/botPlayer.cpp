@@ -1,6 +1,7 @@
 #include "botPlayer.h"
 #include "gameLog.h"
 #include <algorithm>
+#include <cstdint>
 #include <random>
 
 template<typename NumT>
@@ -293,7 +294,9 @@ ACTION BotPlayer<NumT>::actFlop(const gameInfo<NumT>& info, int &betAmount, bool
     }
 
     // ---- Facing a bet ----
-    int potOdds = (pot + ctc > 0) ? 100 * ctc / (pot + ctc) : 0;
+    const std::int64_t potTotal = static_cast<std::int64_t>(pot) + ctc;
+    const int potOdds = potTotal > 0
+        ? static_cast<int>(100LL * ctc / potTotal) : 0;
     if (g_log) g_log->writeLine("\t[决策] 翻牌-面对下注: potOdds=" + std::to_string(potOdds) + "%");
 
     if (mw) {
@@ -406,7 +409,9 @@ ACTION BotPlayer<NumT>::actTurn(const gameInfo<NumT>& info, int &betAmount, bool
     }
 
     // ---- Facing a bet on Turn ----
-    int potOdds = (pot + ctc > 0) ? 100 * ctc / (pot + ctc) : 0;
+    const std::int64_t potTotal = static_cast<std::int64_t>(pot) + ctc;
+    const int potOdds = potTotal > 0
+        ? static_cast<int>(100LL * ctc / potTotal) : 0;
     if (g_log) g_log->writeLine("\t[决策] 转牌-面对下注: potOdds=" + std::to_string(potOdds) + "%");
 
     if (mw) {
@@ -527,7 +532,9 @@ ACTION BotPlayer<NumT>::actRiver(const gameInfo<NumT>& info, int &betAmount, boo
     }
 
     // ---- Facing a bet on River ----
-    int potOdds = (pot + ctc > 0) ? 100 * ctc / (pot + ctc) : 0;
+    const std::int64_t potTotal = static_cast<std::int64_t>(pot) + ctc;
+    const int potOdds = potTotal > 0
+        ? static_cast<int>(100LL * ctc / potTotal) : 0;
     if (g_log) g_log->writeLine("\t[决策] 河牌-面对下注: potOdds=" + std::to_string(potOdds) + "%" + "多人底池=" + (mw ? "是" : "否"));
 
     if (mw) {

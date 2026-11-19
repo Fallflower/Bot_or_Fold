@@ -59,6 +59,11 @@ void Game<NumT>::init_game() {
     for (int i = 0; i < playerNum; i++)
         atag[i] = false;
 
+    raiseRights = new bool[playerNum];
+    for (int i = 0; i < playerNum; i++)
+        raiseRights[i] = true;
+    lastFullRaiseSize = rules_.bigBlind;
+
     active = (dealer + 3) % playerNum;
 }
 
@@ -70,7 +75,9 @@ void Game<NumT>::reset_tags() {
         ftag[i] = false;
         ctag[i] = false;
         atag[i] = false;
+        raiseRights[i] = true;
     }
+    lastFullRaiseSize = rules_.bigBlind;
     raiseCount = 0;
 }
 
@@ -107,6 +114,9 @@ void Game<NumT>::init_blinds() {
     players[sb]->decChips(rules_.smallBlind);
     players[bb]->decChips(rules_.bigBlind);
     lastBet = bb;
+    lastFullRaiseSize = rules_.bigBlind;
+    for (int i = 0; i < playerNum; i++)
+        raiseRights[i] = true;
     commit[0] = rules_.bigBlind;
     commit[1] = 0;
     commit[2] = 0;
@@ -127,6 +137,9 @@ void Game<NumT>::checkState() {
     if (n1 > 1 && n2 == 0) {   // 当只剩多个非Allin玩家且非fold玩家，且全部check状态时，进入下一阶段
         stateCode++;
         raiseCount = 0;
+        lastFullRaiseSize = rules_.bigBlind;
+        for (int j = 0; j < playerNum; j++)
+            if (!ftag[j] && !atag[j]) raiseRights[j] = true;
         deck_.setShow(stateCode);
         lastBet = -1;   // 清空lasetBet指针
         for (int j = 0; j < playerNum; j++) // 清空check tags
@@ -394,6 +407,7 @@ Game<NumT>::~Game() {
     delete[] ftag;
     delete[] ctag;
     delete[] atag;
+    delete[] raiseRights;
 }
 
 
@@ -473,17 +487,24 @@ DecisionRequest Game<NumT>::decisionRequest() const {
     if (request.chipsToCall < 0) {
         throw Error(5, "System Error: chipsToCall < 0");
     }
+    const bool canRaise = raiseRights[active]
+        && request.maxRaise > request.chipsToCall;
     if (request.chipsToCall == 0) {
-        request.legalActions = {CALL, RAISE};
+        request.legalActions = {CALL};
     } else if (request.chipsToCall < request.maxRaise) {
-        request.legalActions = {FOLD, CALL, RAISE};
+        request.legalActions = {FOLD, CALL};
     } else {
         request.legalActions = {FOLD, CALL};
+    }
+    if (canRaise) {
+        request.legalActions.push_back(RAISE);
     }
 
     if (std::find(request.legalActions.begin(), request.legalActions.end(), RAISE)
             != request.legalActions.end()) {
-        request.minRaise = request.chipsToCall + 1;
+        const int fullRaiseMinimum =
+            request.chipsToCall + lastFullRaiseSize;
+        request.minRaise = std::min(fullRaiseMinimum, request.maxRaise);
     }
     return request;
 }
@@ -532,12 +553,26 @@ void Game<NumT>::call(const int& amount) {
 
 template<typename NumT>
 void Game<NumT>::bet(const int& chip) {
-    for (int i = 0; i < playerNum; i++)
-        if (!atag[i])       // 只有非all-in玩家才会被清空check tag
-            ctag[i] = false;// 加注将清空其他人的check tag
-    ctag[active] = true;    // 加注将自己标记成为check tag
+    const int previousCommit = commit[stateCode];
+    const bool allIn = atag[active];
     chips[active][stateCode] += chip;
-    commit[stateCode] = chips[active][stateCode];
+    const int newCommit = chips[active][stateCode];
+    const int raiseSize = newCommit - previousCommit;
+    commit[stateCode] = newCommit;
+
+    // 只有达到上一次完整加注幅度的下注才重新开放所有玩家的加注权。
+    // 不足幅度的 all-in 只提高跟注额，不恢复已行动玩家的 RAISE 权限。
+    if (!allIn || raiseSize >= lastFullRaiseSize) {
+        lastFullRaiseSize = raiseSize;
+        for (int i = 0; i < playerNum; i++) {
+            if (!ftag[i] && !atag[i]) raiseRights[i] = true;
+        }
+    }
+    for (int i = 0; i < playerNum; i++) {
+        if (!atag[i]) ctag[i] = false; // 加注将清空其他人的check tag
+    }
+    ctag[active] = true;
+    raiseRights[active] = false;
     lastBet = active;
     raiseCount++;
     checkState();
@@ -590,6 +625,7 @@ void Game<NumT>::applyAction(const ActionCommand& command) {
         break;
     }
 
+    raiseRights[actidx] = false;
     // 最后记录操作历史，确保记录到准确的信息
     players[actidx]->addActionHistory(actInfo{actidx, sc, action, betAmount});
     if (g_log) {
@@ -644,11 +680,28 @@ void Game<NumT>::advanceBot() {
     if (!isBotTurn()) throw Error(8, "System Error: active seat is not a bot.");
 
     const auto info = currentDecision();
+    const DecisionRequest request = decisionRequest();
     int betAmount = 0;
     ACTION action = players[active]->makeAction(info, betAmount);
+
+    // Bot 的启发式可能给出当前规则不允许的动作（例如短 all-in 后
+    // 加注权已关闭，或加注额低于新的最小完整加注）。服务端/离线
+    // 引擎都必须把它降级为合法的跟注或弃牌，而不是让回合卡住。
+    const bool canRaise =
+        std::find(request.legalActions.begin(), request.legalActions.end(),
+                  RAISE) != request.legalActions.end();
     if (action == RAISE) {
-        betAmount = std::min(betAmount, players[active]->getChips());
-        if (betAmount <= info.chipsToCall) action = CALL;
+        if (!canRaise) {
+            action = CALL;
+            betAmount = 0;
+        } else {
+            betAmount = std::clamp(
+                betAmount, request.minRaise, request.maxRaise);
+            if (betAmount <= request.chipsToCall) {
+                action = CALL;
+                betAmount = 0;
+            }
+        }
     }
     submitAction({action, betAmount});
 }

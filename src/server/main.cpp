@@ -28,6 +28,8 @@ void printUsage(const char* program) {
         << "  --port PORT                 TCP port (default 7777)\n"
         << "  --resources DIR             Resource root containing resources/\n"
         << "  --max-rooms N               Maximum concurrent rooms\n"
+        << "  --max-connections N         Maximum concurrent TCP connections\n"
+        << "  --handshake-timeout-ms MS   Unauthenticated connection deadline\n"
         << "  --hand-history PATH         Append completed hands as JSONL\n"
         << "  --stats-interval-ms MS      Periodically print server stats (0=off)\n"
         << "  --action-timeout-ms MS      Human action timeout\n"
@@ -84,6 +86,20 @@ int main(int argc, char** argv) {
                 return 2;
             }
             options.port = static_cast<std::uint16_t>(value);
+        } else if (argument == "--max-connections") {
+            long long value = 0;
+            if (!parseInteger(next("--max-connections"), value)) {
+                std::cerr << "invalid --max-connections\n";
+                return 2;
+            }
+            options.maxConnections = static_cast<std::size_t>(value);
+        } else if (argument == "--handshake-timeout-ms") {
+            long long value = 0;
+            if (!parseInteger(next("--handshake-timeout-ms"), value)) {
+                std::cerr << "invalid --handshake-timeout-ms\n";
+                return 2;
+            }
+            options.handshakeTimeout = std::chrono::milliseconds(value);
         } else if (argument == "--max-rooms") {
             long long value = 0;
             if (!parseInteger(next("--max-rooms"), value)) {

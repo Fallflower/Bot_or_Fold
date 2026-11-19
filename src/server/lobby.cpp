@@ -475,6 +475,11 @@ std::size_t Lobby::sessionCount() const {
     return sessions_.size();
 }
 
+bool Lobby::authenticated(std::uint64_t connectionId) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return connectionToPlayer_.find(connectionId) != connectionToPlayer_.end();
+}
+
 std::string Lobby::makeToken() {
     std::array<unsigned char, 32> bytes{};
     fillSecureBytes(bytes.data(), bytes.size());

@@ -1,5 +1,6 @@
 #include "game.h"
 #include "assistant.h"
+#include <algorithm>
 #include <cassert>
 
 int main() {
@@ -87,6 +88,53 @@ int main() {
     assert(foldedShowdown.players[0].handType.has_value());
     assert(!foldedShowdown.players[1].cards[0].visible);
     assert(!foldedShowdown.players[1].handType.has_value());
+
+    // 完整加注至少为“跟注额 + 上一次完整加注幅度”。
+    {
+        TableRules rules;
+        rules.initialChips = 200;
+        std::vector<SeatSpec> seats = {
+            {"A", 200, SeatKind::RemoteHuman},
+            {"B", 200, SeatKind::RemoteHuman},
+            {"C", 200, SeatKind::RemoteHuman},
+        };
+        Game<CARDNUM> minRaiseGame(rules, seats, 0, 0x51A7ULL, -1);
+        const DecisionRequest request = minRaiseGame.decisionRequest();
+        const int seat = request.playerIndex;
+        assert(request.chipsToCall == 2);
+        assert(request.minRaise == 4);
+        bool rejected = false;
+        try {
+            minRaiseGame.submitActionForSeat(seat, {RAISE, 3});
+        } catch (const Error&) {
+            rejected = true;
+        }
+        assert(rejected);
+        minRaiseGame.submitActionForSeat(seat, {RAISE, 4});
+    }
+
+    // 不足完整幅度的 all-in 提高跟注额，但不重新开放已行动玩家的加注权。
+    {
+        TableRules rules;
+        rules.initialChips = 100;
+        std::vector<SeatSpec> seats = {
+            {"A", 100, SeatKind::RemoteHuman},
+            {"B", 100, SeatKind::RemoteHuman},
+            {"C", 11, SeatKind::RemoteHuman},
+        };
+        Game<CARDNUM> shortAllIn(rules, seats, 0, 0x51A8ULL, -1);
+        assert(shortAllIn.decisionRequest().playerIndex == 0);
+        shortAllIn.submitActionForSeat(0, {RAISE, 10});
+        shortAllIn.submitActionForSeat(1, {CALL, 0});
+        assert(shortAllIn.decisionRequest().playerIndex == 2);
+        shortAllIn.submitActionForSeat(2, {RAISE, 9});
+        const DecisionRequest afterShort = shortAllIn.decisionRequest();
+        assert(afterShort.playerIndex == 0);
+        assert(afterShort.chipsToCall == 1);
+        assert(std::find(afterShort.legalActions.begin(),
+                         afterShort.legalActions.end(), RAISE)
+               == afterShort.legalActions.end());
+    }
 
     Position botFirstPosition(2, 1);
     Game<CARDNUM> botFirstGame(

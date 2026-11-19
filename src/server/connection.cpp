@@ -28,39 +28,85 @@ Connection::~Connection() {
     stop();
 }
 
-void Connection::start() {
-    if (started_.exchange(true)) return;
+bool Connection::start() {
+    if (started_.exchange(true)) return true;
     activeThreads_ = 2;
     auto self = shared_from_this();
-    std::thread([self] { self->readLoop(); }).detach();
-    std::thread([self] { self->writeLoop(); }).detach();
+
+    try {
+        std::thread([self] { self->readLoop(); }).detach();
+    } catch (...) {
+        // 读线程没有启动，此时没有线程会调用 finishThread()。
+        activeThreads_ = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            running_ = false;
+        }
+        socket_.shutdown();
+        publishClosed();
+        return false;
+    }
+
+    try {
+        std::thread([self] { self->writeLoop(); }).detach();
+    } catch (...) {
+        // 写线程没有启动：从计数中移除它。读线程退出时会完成最后一次
+        // finishThread()；若读线程恰好已经结束，则在这里发布关闭完成。
+        stop();
+        if (activeThreads_.fetch_sub(1) == 1) {
+            publishClosed();
+        }
+        return false;
+    }
+    return true;
+}
+
+void Connection::publishClosed() {
+    std::call_once(closeOnce_, [this] {
+        try {
+            if (onClose_) onClose_();
+        } catch (...) {
+            // 关闭回调属于服务端清理路径，异常不能阻止完成通知。
+        }
+    });
+    {
+        std::lock_guard<std::mutex> lock(doneMutex_);
+        closedComplete_ = true;
+    }
+    doneCv_.notify_all();
 }
 
 void Connection::finishThread() {
     if (activeThreads_.fetch_sub(1) == 1) {
         // 读/写线程都退出后再通知断开，确保 Server::stop() 的
         // waitClosed() 返回时不会再有线程回调已销毁的 Lobby。
-        std::call_once(closeOnce_, [this] {
-            if (onClose_) onClose_();
-        });
-        std::lock_guard<std::mutex> lock(doneMutex_);
-        doneCv_.notify_all();
+        publishClosed();
     }
 }
 
 void Connection::waitClosed() {
     std::unique_lock<std::mutex> lock(doneMutex_);
-    doneCv_.wait(lock, [this] { return activeThreads_.load() == 0; });
+    if (!started_.load()) {
+        closedComplete_ = true;
+        return;
+    }
+    doneCv_.wait(lock, [this] { return closedComplete_; });
 }
 
 void Connection::markFailed() {
-    running_ = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        running_ = false;
+    }
     socket_.shutdown();
     cv_.notify_all();
 }
 
 void Connection::stop() {
-    running_ = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        running_ = false;
+    }
     socket_.shutdown();
     cv_.notify_all();
 }

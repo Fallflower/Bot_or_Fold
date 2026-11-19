@@ -42,6 +42,8 @@ private:
     bool *ftag;     // fold tags
     bool *ctag;     // check tags
     bool *atag;     // all-in tags
+    bool *raiseRights; // 当前街每个座位是否仍有再加注权
+    int lastFullRaiseSize; // 当前街最近一次完整加注幅度
     int raiseCount; // 当前轮的加注次数（0=none\blind, 1=open, 2=3-bet, ...)
     bool roundSettled = false;
     RoundResult roundResult_;

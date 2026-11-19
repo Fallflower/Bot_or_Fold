@@ -3,6 +3,7 @@
 
 #include "holdem/server/lobby.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -14,6 +15,10 @@ struct ServerOptions {
     std::string bindAddress = "0.0.0.0";
     std::uint16_t port = 7777;
     LobbyOptions lobby;
+    // 全局并发连接上限；超过后新连接直接关闭。
+    std::size_t maxConnections = 512;
+    // 未完成 hello/resume 的连接最长存活时间；0 表示不启用。
+    std::chrono::milliseconds handshakeTimeout{10000};
 };
 
 struct ServerStats {

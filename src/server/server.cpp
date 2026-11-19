@@ -67,6 +67,7 @@ struct Server::Impl {
         lobby.disconnect(connectionId);
         std::lock_guard<std::mutex> lock(connectionsMutex);
         connections.erase(connectionId);
+        connectionCreated.erase(connectionId);
     }
 
     void acceptLoop() {
@@ -85,6 +86,15 @@ struct Server::Impl {
             }
             if (!running) break;  // 关闭期间刚接受的连接直接丢弃
 
+            {
+                std::lock_guard<std::mutex> lock(connectionsMutex);
+                if (options.maxConnections > 0
+                    && connections.size() >= options.maxConnections) {
+                    socket->close();
+                    continue;
+                }
+            }
+
             const std::uint64_t id = nextConnectionId++;
             auto connection = std::make_shared<Connection>(
                 id, std::move(*socket),
@@ -95,14 +105,41 @@ struct Server::Impl {
             {
                 std::lock_guard<std::mutex> lock(connectionsMutex);
                 connections.emplace(id, connection);
+                connectionCreated.emplace(id, Clock::now());
             }
-            connection->start();
+            // 线程创建失败时 start() 已完成关闭通知并返回 false；
+            // 绝不让异常逃出 accept 线程。
+            (void)connection->start();
         }
     }
 
     void tickLoop() {
         while (running) {
-            lobby.tick(Clock::now());
+            const Clock::time_point now = Clock::now();
+            lobby.tick(now);
+
+            if (options.handshakeTimeout.count() > 0) {
+                std::vector<std::pair<std::uint64_t,
+                                      std::shared_ptr<Connection>>> pending;
+                {
+                    std::lock_guard<std::mutex> lock(connectionsMutex);
+                    for (const auto& entry : connectionCreated) {
+                        if (now - entry.second >= options.handshakeTimeout) {
+                            const auto connection = connections.find(entry.first);
+                            if (connection != connections.end()) {
+                                pending.emplace_back(entry.first,
+                                                     connection->second);
+                            }
+                        }
+                    }
+                }
+                for (const auto& entry : pending) {
+                    if (!lobby.authenticated(entry.first)) {
+                        entry.second->stop();
+                    }
+                }
+            }
+
             std::unique_lock<std::mutex> lock(stopMutex);
             stopCv.wait_for(lock, std::chrono::milliseconds(20),
                             [this] { return !running.load(); });
@@ -118,6 +155,7 @@ struct Server::Impl {
     std::mutex connectionsMutex;
     std::unordered_map<std::uint64_t, std::shared_ptr<Connection>>
         connections;
+    std::unordered_map<std::uint64_t, Clock::time_point> connectionCreated;
     std::atomic<std::uint64_t> nextConnectionId{1};
     std::mutex stopMutex;
     std::condition_variable stopCv;
@@ -185,6 +223,7 @@ void Server::stop() {
     {
         std::lock_guard<std::mutex> lock(impl_->connectionsMutex);
         impl_->connections.clear();
+        impl_->connectionCreated.clear();
     }
     impl_->listener.reset();
 }

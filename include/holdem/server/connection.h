@@ -28,7 +28,8 @@ public:
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
 
-    void start();
+    // 启动读写线程；线程创建失败时返回 false 并已完成关闭通知。
+    bool start();
     void send(const protocol::Envelope& envelope);
     void stop();
     // 等待读/写线程完全退出；用于服务器优雅关闭。
@@ -40,6 +41,7 @@ private:
     void readLoop();
     void writeLoop();
     void finishThread();
+    void publishClosed();
     void markFailed();
     void sendProtocolError(protocol::ErrorCode code,
                            const std::string& message);
@@ -60,6 +62,7 @@ private:
 
     std::mutex doneMutex_;
     std::condition_variable doneCv_;
+    bool closedComplete_ = false;
 };
 
 } // namespace holdem::server

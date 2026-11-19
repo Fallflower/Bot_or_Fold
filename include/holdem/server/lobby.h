@@ -42,6 +42,8 @@ public:
 
     std::size_t roomCount() const;
     std::size_t sessionCount() const;
+    // 该连接是否已完成 hello/resume 认证。
+    bool authenticated(std::uint64_t connectionId) const;
 
 private:
     struct Session {
