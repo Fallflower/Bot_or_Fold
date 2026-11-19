@@ -36,6 +36,8 @@ struct RoomOptions {
     std::chrono::milliseconds reconnectGrace{60000};
     // 每手牌的随机种子 = seedBase + handNumber。
     std::uint64_t seedBase = 0;
+    // 一张桌子的筹码总量上限（跨手积累、Bot 补码、真人重买都会检查）。
+    std::int64_t maxTableChips = 2000000000LL;
     // 为 null 时关闭 HandHistory。
     std::shared_ptr<HandHistory> history;
 };

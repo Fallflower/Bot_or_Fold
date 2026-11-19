@@ -1,7 +1,9 @@
 #include "game.h"
 #include "assistant.h"
+#include "deck.h"
 #include <algorithm>
 #include <cassert>
+#include <stdexcept>
 
 int main() {
     const HandTypeDisplayData pairDisplay = HandType<CARDNUM>{
@@ -89,6 +91,36 @@ int main() {
     assert(!foldedShowdown.players[1].cards[0].visible);
     assert(!foldedShowdown.players[1].handType.has_value());
 
+    // 盲注按实际筹码扣除；耗尽筹码的盲注立即 all-in，不再等待行动。
+    {
+        TableRules rules;
+        rules.initialChips = 200;
+        std::vector<SeatSpec> seats = {
+            {"A", 200, SeatKind::RemoteHuman},
+            {"B", 200, SeatKind::RemoteHuman},
+            {"C", 2, SeatKind::RemoteHuman},
+        };
+        Game<CARDNUM> blindAllIn(rules, seats, 0, 0x51B1ULL, -1);
+        const TableSnapshot view = blindAllIn.snapshot();
+        assert(view.players[2].allIn);
+        assert(view.players[2].chips == 0);
+        assert(blindAllIn.activeSeat() != 2);
+        blindAllIn.submitActionForSeat(blindAllIn.activeSeat(), {RAISE, 4});
+        blindAllIn.submitActionForSeat(blindAllIn.activeSeat(), {CALL, 0});
+        assert(blindAllIn.activeSeat() != 2);
+        assert(!blindAllIn.snapshotForSeat(2).awaitingHumanAction);
+    }
+    {
+        TableRules rules;
+        rules.initialChips = 2;
+        std::vector<SeatSpec> seats = {
+            {"A", 1, SeatKind::RemoteHuman},
+            {"B", 1, SeatKind::RemoteHuman},
+        };
+        Game<CARDNUM> allInGame(rules, seats, 0, 0x51B2ULL, -1);
+        assert(allInGame.isEnd());
+    }
+
     // 完整加注至少为“跟注额 + 上一次完整加注幅度”。
     {
         TableRules rules;
@@ -134,6 +166,48 @@ int main() {
         assert(std::find(afterShort.legalActions.begin(),
                          afterShort.legalActions.end(), RAISE)
                == afterShort.legalActions.end());
+    }
+
+    // 超过牌堆容量的座位数必须在发牌前被拒绝。
+    {
+        TableRules rules;
+        rules.initialChips = 200;
+        std::vector<SeatSpec> standardSeats;
+        for (int i = 0; i < 24; ++i) {
+            standardSeats.push_back(
+                {"P" + std::to_string(i), 200, SeatKind::RemoteHuman});
+        }
+        bool rejected = false;
+        try {
+            Game<CARDNUM> tooMany(rules, standardSeats, 0, 0x51B3ULL, -1);
+        } catch (const Error&) {
+            rejected = true;
+        }
+        assert(rejected);
+
+        std::vector<SeatSpec> shortSeats;
+        for (int i = 0; i < 16; ++i) {
+            shortSeats.push_back(
+                {"S" + std::to_string(i), 200, SeatKind::RemoteHuman});
+        }
+        rejected = false;
+        try {
+            Game<SHORT_CARDNUM> tooManyShort(
+                rules, shortSeats, 0, 0x51B4ULL, -1);
+        } catch (const Error&) {
+            rejected = true;
+        }
+        assert(rejected);
+
+        Deck<SHORT_CARDNUM> deck;
+        std::vector<std::vector<Card<SHORT_CARDNUM>>> hands;
+        rejected = false;
+        try {
+            deck.deal(16, hands);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        assert(rejected);
     }
 
     Position botFirstPosition(2, 1);

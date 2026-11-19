@@ -15,8 +15,9 @@ ControllerState stateFrom(const TableSnapshot& table) {
 void validateConfig(const GameConfig& config) {
     if (config.playerName.empty())
         throw std::invalid_argument("Player name must not be empty.");
-    if (config.playerCount < 2)
-        throw std::invalid_argument("Player count must be at least 2.");
+    const int maxSeats = config.mode == GameMode::ShortDeck ? 15 : 23;
+    if (config.playerCount < 2 || config.playerCount > maxSeats)
+        throw std::invalid_argument("Player count is outside the deck capacity.");
     if (config.initialChips < 2)
         throw std::invalid_argument("Initial chips must cover the big blind.");
     if (config.humanPlayerIndex < 0 || config.humanPlayerIndex >= config.playerCount)

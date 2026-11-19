@@ -93,6 +93,7 @@ private:
     void onTableSettled(const TableResult& result);
     void sendState();
     void sendEnvelope(PlayerId playerId, protocol::Envelope envelope);
+    std::int64_t tableChipTotal() const;
     TimePoint now() const { return now_(); }
 
     std::string code_;

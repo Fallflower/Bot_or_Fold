@@ -59,6 +59,17 @@ Room::Room(std::string code, PlayerId ownerId, const std::string& ownerName,
 
 Room::~Room() = default;
 
+std::int64_t Room::tableChipTotal() const {
+    std::int64_t total = 0;
+    for (const Seat& seat : seats_) {
+        if (seat.playerId != kNoPlayer) total += seat.chips;
+    }
+    for (const auto& entry : chipStacks_) {
+        total += entry.second;
+    }
+    return total;
+}
+
 int Room::seatOf(PlayerId playerId) const {
     if (playerId == kNoPlayer) return -1;
     for (std::size_t i = 0; i < seats_.size(); ++i) {
@@ -247,6 +258,8 @@ void Room::sit(PlayerId playerId, int seatIndex) {
     target.sittingOut = chips < kBigBlind;
     target.chips = chips;
     target.disconnectedAt.reset();
+    // 入座后由 seat.chips 作为唯一余额来源，避免与离座存档重复计账。
+    chipStacks_.erase(playerId);
     cooldowns.lastSeatChange = now;
     sendState();
 }
@@ -368,6 +381,12 @@ void Room::rebuy(PlayerId playerId) {
             protocol::ErrorCode::InvalidRoomState,
             "re-buy is only available after sitting out");
     }
+    if (tableChipTotal() - seat.chips + config_.startingChips
+        > options_.maxTableChips) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::RoomFull,
+            "table chip limit would be exceeded");
+    }
     seat.chips = config_.startingChips;
     seat.sittingOut = false;
     seat.ready = false;
@@ -407,14 +426,31 @@ void Room::startHand(TimePoint now) {
             protocol::ErrorCode::InvalidRoomState,
             "at least two connected, ready players are required");
     }
+
+    const int emptySeats = config_.fillWithBots
+        ? static_cast<int>(std::count_if(
+              seats_.begin(), seats_.end(),
+              [](const Seat& seat) { return seat.playerId == kNoPlayer; }))
+        : 0;
+    if (tableChipTotal()
+            + static_cast<std::int64_t>(emptySeats) * config_.startingChips
+        > options_.maxTableChips) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::RoomFull,
+            "table chip limit would be exceeded");
+    }
     fillBots();
 
     // Bot 每手补码；真人筹码不足时已在结算后坐出，需手动重买。
+    std::int64_t totalChips = tableChipTotal();
     for (Seat& seat : seats_) {
         if (seat.playerId == kNoPlayer || seat.sittingOut) continue;
-        if (seat.isBot) {
-            seat.chips = config_.startingChips;
-        }
+        if (!seat.isBot) continue;
+        const int needed = config_.startingChips - seat.chips;
+        if (needed <= 0) continue;
+        if (totalChips + needed > options_.maxTableChips) continue;
+        seat.chips += needed;
+        totalChips += needed;
     }
 
     std::vector<SeatSpec> specs;

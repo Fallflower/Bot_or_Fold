@@ -6,6 +6,7 @@
 #include <string>
 #include <random>
 #include <algorithm>
+#include <stdexcept>
 
 template<typename NumT = CARDNUM>
 class Deck {
@@ -83,6 +84,10 @@ void Deck<NumT>::shuffle() {
 
 template<typename NumT>
 void Deck<NumT>::deal(int playerNum, std::vector<std::vector<Card<NumT>>>& hands) {
+    if (playerNum < 1
+        || static_cast<std::size_t>(2 * playerNum + 5) > pile_.size()) {
+        throw std::invalid_argument("deck capacity exceeded for player count");
+    }
     hands.clear();
     for (int i = 0; i < playerNum; i++)
         if (pile_[i] > pile_[i + playerNum])
@@ -95,11 +100,19 @@ void Deck<NumT>::deal(int playerNum, std::vector<std::vector<Card<NumT>>>& hands
 
 template<typename NumT>
 std::vector<Card<NumT>> Deck<NumT>::getFrontN(int n) const {
+    if (n < 0 || static_cast<std::size_t>(n) > pubCards_.size()) {
+        throw std::out_of_range("public card index out of range");
+    }
     return std::vector<Card<NumT>>(pubCards_.begin(), pubCards_.begin() + n);
 }
 
 template<typename NumT>
 std::vector<Card<NumT>> Deck<NumT>::remainingDeck(int playerNum, int knownPubCards) const {
+    if (playerNum < 0 || knownPubCards < 0 || knownPubCards > 5
+        || static_cast<std::size_t>(2 * playerNum + knownPubCards)
+            > pile_.size()) {
+        throw std::invalid_argument("deck capacity exceeded");
+    }
     return std::vector<Card<NumT>>(
         pile_.begin() + 2 * playerNum + knownPubCards,
         pile_.end()

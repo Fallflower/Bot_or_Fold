@@ -284,6 +284,29 @@ int main() {
         assert(bots == 2);
     }
 
+    // 跨手/补码/重买累计筹码受桌子总量上限约束。
+    {
+        RoomOptions options;
+        options.maxTableChips = 1000;
+        Room room(
+            "LIMIT1", 1, "Alice", configFor(6, true), options,
+            [](PlayerId, const protocol::Envelope&) {},
+            [] { return TimePoint{} + std::chrono::seconds(100); });
+        room.join(2, "Bob");
+        room.sit(1, 0);
+        room.sit(2, 1);
+        room.setReady(1, true);
+        room.setReady(2, true);
+        bool rejected = false;
+        try {
+            room.startGame(1);
+        } catch (const protocol::ProtocolError& error) {
+            rejected = error.code() == protocol::ErrorCode::RoomFull;
+        }
+        assert(rejected);
+        assert(room.phase() == protocol::RoomPhase::Waiting);
+    }
+
     // 筹码不足时下一手坐出，手动重买后可重新准备并开局。
     {
         RoomOptions options;

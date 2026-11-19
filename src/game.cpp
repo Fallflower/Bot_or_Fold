@@ -34,6 +34,11 @@ std::vector<SeatSpec> legacySeats(int playerCount, int initialChips,
     return seats;
 }
 
+template<typename NumT>
+constexpr int maxSeatsForDeck() {
+    return std::is_same_v<NumT, CARDNUM> ? 23 : 15;
+}
+
 std::uint64_t randomSeed() {
     std::random_device device;
     return (static_cast<std::uint64_t>(device()) << 32) ^ device();
@@ -109,18 +114,38 @@ template<typename NumT>
 void Game<NumT>::init_blinds() {
     const int sb = pos.find(" S B ");
     const int bb = pos.find(" B B ");
-    chips[sb][0] = rules_.smallBlind;
-    chips[bb][0] = rules_.bigBlind;
-    players[sb]->decChips(rules_.smallBlind);
-    players[bb]->decChips(rules_.bigBlind);
+    const auto postBlind = [&](int seat, int blind) {
+        const int available = players[seat]->getChips();
+        const int paid = std::min(available, blind);
+        chips[seat][0] = paid;
+        players[seat]->setChips(available - paid);
+        if (players[seat]->getChips() == 0) {
+            atag[seat] = true;
+        }
+    };
+    postBlind(sb, rules_.smallBlind);
+    postBlind(bb, rules_.bigBlind);
     lastBet = bb;
     lastFullRaiseSize = rules_.bigBlind;
     for (int i = 0; i < playerNum; i++)
         raiseRights[i] = true;
-    commit[0] = rules_.bigBlind;
+    commit[0] = std::max(chips[sb][0], chips[bb][0]);
     commit[1] = 0;
     commit[2] = 0;
     commit[3] = 0;
+
+    // 盲注直接耗尽筹码的座位已经 all-in，不能成为行动者；
+    // 若所有座位都无法行动，直接进入结算（公共牌在 settleRound 前揭示）。
+    active = (dealer + 3) % playerNum;
+    int skipped = 0;
+    while (skipped < playerNum
+           && (ftag[active] || atag[active])) {
+        active = (active + 1) % playerNum;
+        ++skipped;
+    }
+    if (skipped >= playerNum) {
+        stateCode = 4;
+    }
 }
 
 template<typename NumT>
@@ -344,6 +369,9 @@ template<typename NumT>
 Game<NumT>::Game(int pn, int d)
     : playerNum(pn), inic(0), localViewSeat_(-1), dealer(d), stateCode(0),
       pos(pn, d), rules_{}, rng_(randomSeed()), raiseCount(0) {
+    if (playerNum < 2 || playerNum > maxSeatsForDeck<NumT>()) {
+        throw Error(102, "System Error: unsupported player count for deck");
+    }
     init_game();
     deck_.shuffle(rng_);
     deck_.deal(playerNum, hands);
@@ -371,6 +399,9 @@ Game<NumT>::Game(const TableRules& rules, std::vector<SeatSpec> seats,
     if (playerNum < 2) {
         throw Error(102, "System Error: at least two seats are required");
     }
+    if (playerNum > maxSeatsForDeck<NumT>()) {
+        throw Error(102, "System Error: too many seats for this deck");
+    }
     if (dealer < 0 || dealer >= playerNum) {
         throw Error(102, "System Error: dealer index is out of range");
     }
@@ -386,6 +417,7 @@ Game<NumT>::Game(const TableRules& rules, std::vector<SeatSpec> seats,
     init_blinds();
     deck_.shuffle(rng_);
     deck_.deal(playerNum, hands);
+    if (isEnd()) deck_.setShow(stateCode);
     if (localViewSeat_ >= 0) {
         hands[localViewSeat_][0].show = 1;
         hands[localViewSeat_][1].show = 1;
@@ -939,6 +971,7 @@ void Game<NumT>::nextRound() {
     deck_.reset();
     deck_.shuffle(rng_);
     deck_.deal(playerNum, hands);
+    if (isEnd()) deck_.setShow(stateCode);
     if (localViewSeat_ >= 0) {
         hands[localViewSeat_][0].show = 1;
         hands[localViewSeat_][1].show = 1;
