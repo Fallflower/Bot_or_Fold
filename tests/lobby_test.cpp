@@ -2,6 +2,7 @@
 #include "holdem/server/lobby.h"
 
 #include <cassert>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -125,7 +126,11 @@ int main() {
         parseLast<protocol::RoomState>(outbox, 1,
                                        protocol::message_type::roomState);
     const std::string roomCode = roomState.roomCode;
-    assert(roomCode.size() == 6);
+    assert(roomCode.size() == 4);
+    assert(roomCode[0] >= '1' && roomCode[0] <= '9');
+    for (char ch : roomCode) {
+        assert(std::isdigit(static_cast<unsigned char>(ch)) != 0);
+    }
     assert(roomState.ownerId == alice.playerId);
 
     // 另外两人加入。

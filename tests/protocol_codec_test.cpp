@@ -202,7 +202,7 @@ TableSnapshot makeTable() {
 
 TableMeta makeMeta() {
     TableMeta meta;
-    meta.roomCode = "ABC123";
+    meta.roomCode = "4821";
     meta.handId = 17;
     meta.tableSeq = 43;
     meta.turnSeq = 9;
@@ -212,7 +212,7 @@ TableMeta makeMeta() {
 
 RoomState makeRoomState() {
     RoomState room;
-    room.roomCode = "ABC123";
+    room.roomCode = "4821";
     room.ownerId = 1001;
     room.phase = RoomPhase::Waiting;
     room.seats = {
@@ -289,9 +289,9 @@ int main() {
         assert(value.config.fillWithBots);
     }
     {
-        const JoinRoom value = roundTrip(JoinRoom{"ABC123"},
+        const JoinRoom value = roundTrip(JoinRoom{"4821"},
                                          message_type::joinRoom);
-        assert(value.roomCode == "ABC123");
+        assert(value.roomCode == "4821");
     }
     {
         const Sit value = roundTrip(Sit{8}, message_type::sit);
@@ -312,18 +312,18 @@ int main() {
     }
     {
         const PlayerAction value = roundTrip(
-            PlayerAction{"ABC123", 17, 9, RAISE, 12},
+            PlayerAction{"4821", 17, 9, RAISE, 12},
             message_type::action);
-        assert(value.roomCode == "ABC123");
+        assert(value.roomCode == "4821");
         assert(value.handId == 17);
         assert(value.turnSeq == 9);
         assert(value.action == RAISE);
         assert(value.amount == 12);
     }
     {
-        const NextHand value = roundTrip(NextHand{"ABC123"},
+        const NextHand value = roundTrip(NextHand{"4821"},
                                          message_type::nextHand);
-        assert(value.roomCode == "ABC123");
+        assert(value.roomCode == "4821");
     }
     {
         const Resume value = roundTrip(
@@ -341,7 +341,7 @@ int main() {
     {
         const RoomState value = roundTrip(makeRoomState(),
                                           message_type::roomState);
-        assert(value.roomCode == "ABC123");
+        assert(value.roomCode == "4821");
         assert(value.ownerId == 1001);
         assert(value.phase == RoomPhase::Waiting);
         assert(value.seats.size() == 2);
@@ -354,7 +354,7 @@ int main() {
         view.meta = makeMeta();
         view.table = makeTable();
         const TableView value = roundTrip(view, message_type::tableView);
-        assert(value.meta.roomCode == "ABC123");
+        assert(value.meta.roomCode == "4821");
         assert(value.meta.handId == 17);
         assert(value.meta.tableSeq == 43);
         assert(value.meta.turnSeq == 9);
@@ -432,7 +432,7 @@ int main() {
         resync.table = view;
         resync.handResult = HandResult{17, makeRoundResult(), 5000};
         const Resync value = roundTrip(resync, message_type::resync);
-        assert(value.room.roomCode == "ABC123");
+        assert(value.room.roomCode == "4821");
         assert(value.table.has_value());
         assert(value.handResult.has_value());
         assert(value.handResult->handId == 17);
@@ -567,15 +567,15 @@ int main() {
         expectError(ErrorCode::BadRequest,
                     [&] {
                         (void)parsePayload<JoinRoom>(
-                            decodePayload(R"({"roomCode":"abc123"})",
+                            decodePayload(R"({"roomCode":"12a4"})",
                                           message_type::joinRoom),
                             message_type::joinRoom);
                     },
-                    "lowercase room code");
+                    "non-digit room code");
         expectError(ErrorCode::BadRequest,
                     [&] {
                         (void)parsePayload<JoinRoom>(
-                            decodePayload(R"({"roomCode":"ABC12"})",
+                            decodePayload(R"({"roomCode":"482"})",
                                           message_type::joinRoom),
                             message_type::joinRoom);
                     },
@@ -601,7 +601,7 @@ int main() {
                     [&] {
                         (void)parsePayload<PlayerAction>(
                             decodePayload(
-                                R"({"roomCode":"ABC123","handId":1,"turnSeq":2,"action":"bet","amount":3})",
+                                R"({"roomCode":"4821","handId":1,"turnSeq":2,"action":"bet","amount":3})",
                                 message_type::action),
                             message_type::action);
                     },
@@ -610,7 +610,7 @@ int main() {
                     [&] {
                         (void)parsePayload<PlayerAction>(
                             decodePayload(
-                                R"({"roomCode":"ABC123","handId":1,"turnSeq":2,"action":"fold","amount":3})",
+                                R"({"roomCode":"4821","handId":1,"turnSeq":2,"action":"fold","amount":3})",
                                 message_type::action),
                             message_type::action);
                     },
@@ -619,7 +619,7 @@ int main() {
                     [&] {
                         (void)parsePayload<PlayerAction>(
                             decodePayload(
-                                R"({"roomCode":"ABC123","handId":1,"turnSeq":2,"action":"raise"})",
+                                R"({"roomCode":"4821","handId":1,"turnSeq":2,"action":"raise"})",
                                 message_type::action),
                             message_type::action);
                     },
@@ -646,7 +646,7 @@ int main() {
                     [&] {
                         (void)parsePayload<RoomState>(
                             decodePayload(
-                                R"({"roomCode":"ABC123","ownerId":1,"phase":"waiting","config":{"mode":"standard","maxSeats":2,"startingChips":200,"fillWithBots":false},"seats":[{"seat":0,"playerId":1,"name":"A","ready":true,"connected":true,"isBot":false,"sittingOut":false},{"seat":0,"playerId":2,"name":"B","ready":true,"connected":true,"isBot":false,"sittingOut":false}]})",
+                                R"({"roomCode":"4821","ownerId":1,"phase":"waiting","config":{"mode":"standard","maxSeats":2,"startingChips":200,"fillWithBots":false},"seats":[{"seat":0,"playerId":1,"name":"A","ready":true,"connected":true,"isBot":false,"sittingOut":false},{"seat":0,"playerId":2,"name":"B","ready":true,"connected":true,"isBot":false,"sittingOut":false}]})",
                                 message_type::roomState),
                             message_type::roomState);
                     },
@@ -655,7 +655,7 @@ int main() {
                     [&] {
                         (void)parsePayload<RoomState>(
                             decodePayload(
-                                R"({"roomCode":"ABC123","ownerId":1,"phase":"unknown","config":{"mode":"standard","maxSeats":2,"startingChips":200,"fillWithBots":false},"seats":[]})",
+                                R"({"roomCode":"4821","ownerId":1,"phase":"unknown","config":{"mode":"standard","maxSeats":2,"startingChips":200,"fillWithBots":false},"seats":[]})",
                                 message_type::roomState),
                             message_type::roomState);
                     },
@@ -664,7 +664,7 @@ int main() {
                     [&] {
                         (void)parsePayload<TableView>(
                             decodePayload(
-                                R"({"meta":{"roomCode":"ABC123","handId":1,"tableSeq":1,"turnSeq":1,"deadlineRemainingMs":-1}})",
+                                R"({"meta":{"roomCode":"4821","handId":1,"tableSeq":1,"turnSeq":1,"deadlineRemainingMs":-1}})",
                                 message_type::tableView),
                             message_type::tableView);
                     },

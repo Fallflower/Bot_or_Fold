@@ -497,15 +497,9 @@ std::string Lobby::makeToken() {
 }
 
 std::string Lobby::makeRoomCode() {
-    static constexpr char kAlphabet[] =
-        "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    constexpr std::size_t kAlphabetSize = sizeof(kAlphabet) - 1;
-    std::string code;
-    code.reserve(6);
-    for (int i = 0; i < 6; ++i) {
-        code.push_back(kAlphabet[secureRandomU64() % kAlphabetSize]);
-    }
-    return code;
+    // 4 位纯数字，和面对面建群一样方便口头/手输；1000..9999 避免
+    // 前导零让用户误以为是 3 位数。
+    return std::to_string(1000 + secureRandomU64() % 9000);
 }
 
 } // namespace holdem::server

@@ -54,7 +54,7 @@ int main() {
         options.history = std::make_shared<HandHistory>(path.string());
 
         Room room(
-            "HIST01", 1, "Alice", configFor(2), options,
+            "5820", 1, "Alice", configFor(2), options,
             [](PlayerId, const protocol::Envelope&) {},
             [&] { return clock.value; });
         room.join(2, "Bob");
@@ -79,7 +79,7 @@ int main() {
     assert(!line.empty());
 
     const nlohmann::json record = nlohmann::json::parse(line);
-    assert(record.at("roomCode") == "HIST01");
+    assert(record.at("roomCode") == "5820");
     assert(record.at("handId") == 1);
     assert(record.at("seed") == 0xBEEF);
     assert(record.at("mode") == "standard");

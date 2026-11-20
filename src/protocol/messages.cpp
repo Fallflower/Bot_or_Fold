@@ -144,15 +144,13 @@ std::optional<std::string> optionalStringField(const json& value,
 }
 
 void validateRoomCode(const std::string& code) {
-    if (code.size() != 6) {
-        fail(ErrorCode::BadRequest, "roomCode must contain 6 characters");
+    if (code.size() != 4) {
+        fail(ErrorCode::BadRequest, "roomCode must contain 4 digits");
     }
     for (char c : code) {
-        const bool upper = c >= 'A' && c <= 'Z';
-        const bool digit = c >= '0' && c <= '9';
-        if (!upper && !digit) {
+        if (c < '0' || c > '9') {
             fail(ErrorCode::BadRequest,
-                 "roomCode must contain only A-Z and 0-9");
+                 "roomCode must contain only digits");
         }
     }
 }

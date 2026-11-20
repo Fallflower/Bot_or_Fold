@@ -86,7 +86,7 @@ PlayerId activePlayer(const Outbox& outbox,
 
 TableConfig humanConfig() {
     TableConfig config;
-    config.roomCode = "ABC123";
+    config.roomCode = "4821";
     config.mode = GameMode::Standard;
     config.rules.initialChips = 200;
     config.rules.smallBlind = 1;
@@ -136,7 +136,7 @@ int main() {
     // 每个座位只看到自己的底牌；只有行动座位拿到 decision。
     for (PlayerId id : {PlayerId{11}, PlayerId{22}, PlayerId{33}}) {
         const protocol::TableView view = lastView(outbox, id);
-        assert(view.meta.roomCode == "ABC123");
+        assert(view.meta.roomCode == "4821");
         assert(view.meta.handId == 7);
         assert(view.meta.tableSeq == 1);
         assert(view.meta.turnSeq == 1);
@@ -278,7 +278,7 @@ int main() {
         FakeClock botClock;
         Outbox botOutbox;
         TableConfig config;
-        config.roomCode = "BOT123";
+        config.roomCode = "6724";
         config.mode = GameMode::Standard;
         config.rules.initialChips = 200;
         config.seats = {

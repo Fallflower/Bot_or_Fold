@@ -102,7 +102,7 @@ class Cli:
 
 
 def room_info(text):
-    m = re.search(r"Room:\s+([A-Z0-9]{6})\s+Phase:\s+(\w+)", text)
+    m = re.search(r"Room:\s+(\d{4})\s+Phase:\s+(\w+)", text)
     owner = re.search(r"Owner:\s+(.+?)\s+Mode:\s+(\w+)\s+Seats:\s+(\d+)\s+Chips:\s+(\d+)", text)
     if not m or not owner:
         return None
@@ -354,7 +354,7 @@ def main():
         alice.send("\r")
         alice.wait(r"Please Choose:")
         alice.send("1")
-        room_match = alice.wait(r"Room:\s+([A-Z0-9]{6})")
+        room_match = alice.wait(r"Room:\s+(\d{4})")
         code = room_match.group(1)
         check("create 9-seat room", code is not None, f"code={code}")
 

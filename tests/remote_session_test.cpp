@@ -171,11 +171,11 @@ int main() {
         assert(create.config.fillWithBots);
 
         connection->deliver(makeMessage(
-            message_type::roomState, makeRoom("ABC123", RoomPhase::Waiting),
+            message_type::roomState, makeRoom("4821", RoomPhase::Waiting),
             "s1"));
         const RemoteView afterRoom = session.snapshot();
         assert(afterRoom.phase == SessionPhase::InRoom);
-        assert(afterRoom.roomCode == "ABC123");
+        assert(afterRoom.roomCode == "4821");
         assert(afterRoom.room.has_value());
     }
 
@@ -188,12 +188,12 @@ int main() {
             message_type::helloOk,
             HelloOk{7, "token-7", "0.1.0"}, "h1"));
         connection->deliver(makeMessage(
-            message_type::roomState, makeRoom("ABC123", RoomPhase::Waiting),
+            message_type::roomState, makeRoom("4821", RoomPhase::Waiting),
             "s1"));
 
         connection->deliver(makeMessage(
             message_type::tableView,
-            makeView("ABC123", 1, 5, 3, true), "t5"));
+            makeView("4821", 1, 5, 3, true), "t5"));
         RemoteView view = session.snapshot();
         assert(view.phase == SessionPhase::InHand);
         assert(view.table.has_value());
@@ -202,13 +202,13 @@ int main() {
         // 更旧的视图不能覆盖当前状态。
         connection->deliver(makeMessage(
             message_type::tableView,
-            makeView("ABC123", 1, 4, 2, false), "t4"));
+            makeView("4821", 1, 4, 2, false), "t4"));
         assert(session.snapshot().table->meta.tableSeq == 5);
 
         // 新一手即使 seq 更小也应接受。
         connection->deliver(makeMessage(
             message_type::tableView,
-            makeView("ABC123", 2, 1, 1, true), "t2"));
+            makeView("4821", 2, 1, 1, true), "t2"));
         view = session.snapshot();
         assert(view.table->meta.handId == 2);
         assert(view.table->meta.tableSeq == 1);
@@ -223,7 +223,7 @@ int main() {
         const PlayerAction action =
             parsePayload<PlayerAction>(*actionEnvelope,
                                        message_type::action);
-        assert(action.roomCode == "ABC123");
+        assert(action.roomCode == "4821");
         assert(action.handId == 2);
         assert(action.turnSeq == 1);
         assert(action.action == RAISE);
@@ -248,7 +248,7 @@ int main() {
         // 非行动座位不能发送动作。
         connection->deliver(makeMessage(
             message_type::tableView,
-            makeView("ABC123", 2, 2, 2, false), "t3"));
+            makeView("4821", 2, 2, 2, false), "t3"));
         const std::size_t beforeIdle = connection->sent.size();
         assert(!session.submitHumanAction({CALL, 0}));
         assert(connection->sent.size() == beforeIdle);
@@ -265,20 +265,20 @@ int main() {
             HelloOk{7, "token-7", "0.1.0"}, "h1"));
         connection->deliver(makeMessage(
             message_type::roomState,
-            makeRoom("ABC123", RoomPhase::InHand), "r1"));
+            makeRoom("4821", RoomPhase::InHand), "r1"));
         connection->deliver(makeMessage(
             message_type::tableView,
-            makeView("ABC123", 2, 1, 1, true), "t1"));
+            makeView("4821", 2, 1, 1, true), "t1"));
         assert(session.snapshot().room->phase == RoomPhase::InHand);
 
         connection->deliver(makeMessage(
             message_type::roomState,
-            makeRoom("ABC123", RoomPhase::Settled), "r2"));
+            makeRoom("4821", RoomPhase::Settled), "r2"));
         // 结算房间状态被暂存，等待最终牌桌视图。
         assert(session.snapshot().room->phase == RoomPhase::InHand);
         assert(!session.snapshot().table->table.roundEnded);
 
-        TableView ended = makeView("ABC123", 2, 2, 2, false);
+        TableView ended = makeView("4821", 2, 2, 2, false);
         ended.table.stateCode = 4;
         ended.table.state = "end";
         ended.table.roundEnded = true;
@@ -306,11 +306,11 @@ int main() {
             message_type::helloOk,
             HelloOk{7, "token-7", "0.1.0"}, "h1"));
         connection->deliver(makeMessage(
-            message_type::roomState, makeRoom("ABC123", RoomPhase::Waiting),
+            message_type::roomState, makeRoom("4821", RoomPhase::Waiting),
             "s1"));
         connection->deliver(makeMessage(
             message_type::tableView,
-            makeView("ABC123", 1, 1, 1, true), "t1"));
+            makeView("4821", 1, 1, 1, true), "t1"));
 
         connection->deliver(makeMessage(
             message_type::error,
@@ -329,7 +329,7 @@ int main() {
         assert(parsePayload<NextHand>(*nextEnvelope,
                                       message_type::nextHand)
                    .roomCode
-               == "ABC123");
+               == "4821");
 
         assert(session.ping());
         const Envelope* pingEnvelope =
@@ -344,15 +344,15 @@ int main() {
 
         // resync 直接恢复房间与牌桌。
         Resync resync;
-        resync.room = makeRoom("XYZ789", RoomPhase::InHand);
-        resync.table = makeView("XYZ789", 9, 4, 4, true);
+        resync.room = makeRoom("9137", RoomPhase::InHand);
+        resync.table = makeView("9137", 9, 4, 4, true);
         HandResult handResult;
         handResult.handId = 9;
         handResult.result.settled = true;
         resync.handResult = handResult;
         connection->deliver(makeMessage(message_type::resync, resync, "r1"));
         const RemoteView afterResync = session.snapshot();
-        assert(afterResync.roomCode == "XYZ789");
+        assert(afterResync.roomCode == "9137");
         assert(afterResync.phase == SessionPhase::InHand);
         assert(afterResync.table.has_value());
         assert(afterResync.table->meta.handId == 9);
@@ -382,7 +382,7 @@ int main() {
         RemoteSession session;
         FakeConnection* first = attach(session);
         first->deliver(makeMessage(
-            message_type::roomState, makeRoom("OLD123", RoomPhase::Waiting),
+            message_type::roomState, makeRoom("7712", RoomPhase::Waiting),
             "r-old"));
         assert(session.snapshot().room.has_value());
 
@@ -400,7 +400,7 @@ int main() {
     {
         RemoteSession session;
         FakeConnection* connection = attach(session);
-        TableView view = makeView("ABC123", 3, 1, 1, true);
+        TableView view = makeView("4821", 3, 1, 1, true);
         view.meta.actionDeadlineMs = 2000;
         connection->deliver(makeMessage(
             message_type::tableView, view, "t-timer"));
@@ -444,7 +444,7 @@ int main() {
         RemoteSession session;
         FakeConnection* connection = attach(session);
         connection->deliver(makeMessage(
-            message_type::roomState, makeRoom("OLD456", RoomPhase::Waiting),
+            message_type::roomState, makeRoom("8463", RoomPhase::Waiting),
             "r-old"));
         assert(session.snapshot().room.has_value());
         session.close();
@@ -495,7 +495,7 @@ int main() {
         assert(create.config.startingChips == 300);
 
         connection->deliver(makeMessage(
-            message_type::roomState, makeRoom("NEW123", RoomPhase::Waiting),
+            message_type::roomState, makeRoom("9358", RoomPhase::Waiting),
             "s"));
         assert(!session.startGame(config));
     }

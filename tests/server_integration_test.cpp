@@ -276,7 +276,7 @@ int main() {
     const RoomState created =
         takeRoomState(client1, message_type::roomState);
     const std::string roomCode = created.roomCode;
-    assert(roomCode.size() == 6);
+    assert(roomCode.size() == 4);
 
     const ServerStats stats = server.stats();
     assert(stats.connections >= 3);

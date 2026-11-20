@@ -1501,7 +1501,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                     .size(controlWidth, metrics.controlHeight)
                                     .fontSize(metrics.controlFont)
                                     .value(state.joinCode)
-                                    .placeholder("ABC123")
+                                    .placeholder("1234")
                                     .onChange([](const std::string& value) {
                                         state.joinCode = value;
                                     }).build();
@@ -1606,7 +1606,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     } else if (state.serverLocal) {
                         hint = "A local server starts on this device when you create the room.";
                     } else if (state.onlineCreate == 1) {
-                        hint = "Enter the room code shared by the room owner.";
+                        hint = "Enter the 4-digit room code shared by the room owner.";
                     } else {
                         hint = "Create a room on the remote server.";
                     }
@@ -1836,22 +1836,22 @@ void composeLobbyTableStage(eui::Ui& ui,
                 .border(2.0f, {0.20f, 0.64f, 0.37f, 0.58f}).build();
 
             textAt(ui, "lobby.table.code", "Room " + room.roomCode,
-                   0.0f, height * 0.42f, width, 46.0f, 36.0f, kText,
+                   0.0f, height * 0.42f, width, 48.0f, 40.0f, kText,
                    eui::HorizontalAlign::Center);
             const std::string seatedText =
                 std::to_string(room.seats.size()) + " / "
                 + std::to_string(room.config.maxSeats) + " seated";
             textAt(ui, "lobby.table.seated", seatedText,
-                   0.0f, height * 0.42f + 46.0f, width, 28.0f, 17.0f, kMuted,
+                   0.0f, height * 0.42f + 50.0f, width, 34.0f, 22.0f, kMuted,
                    eui::HorizontalAlign::Center);
             textAt(ui, "lobby.table.phase", roomPhaseText(room.phase),
-                   0.0f, height * 0.42f + 74.0f, width, 26.0f, 15.0f,
+                   0.0f, height * 0.42f + 86.0f, width, 32.0f, 20.0f,
                    room.phase == holdem::protocol::RoomPhase::InHand ? kGold : kMuted,
                    eui::HorizontalAlign::Center);
             if (state.localHostActive) {
                 textAt(ui, "lobby.table.host",
                        "Host " + localHostAddressText(),
-                       0.0f, height * 0.42f + 106.0f, width, 26.0f, 14.0f,
+                       0.0f, height * 0.42f + 122.0f, width, 30.0f, 18.0f,
                        kGold, eui::HorizontalAlign::Center);
             }
 

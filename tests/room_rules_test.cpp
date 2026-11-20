@@ -69,7 +69,7 @@ struct TestRoom {
     TestRoom(int maxSeats, bool fillWithBots = false,
              PlayerId owner = 1, const std::string& ownerName = "Alice")
         : room(std::make_unique<Room>(
-              "ABC123", owner, ownerName, configFor(maxSeats, fillWithBots),
+              "4821", owner, ownerName, configFor(maxSeats, fillWithBots),
               options,
               [this](PlayerId playerId, const protocol::Envelope& envelope) {
                   outbox.messages.emplace_back(playerId, envelope);
@@ -318,7 +318,7 @@ int main() {
         protocol::RoomConfig config = configFor(2);
         config.startingChips = 2;
         Room room(
-            "ABC123", 1, "Alice", config, options,
+            "4821", 1, "Alice", config, options,
             [&](PlayerId id, const protocol::Envelope& envelope) {
                 outbox.messages.emplace_back(id, envelope);
             },
@@ -389,7 +389,7 @@ int main() {
         FakeClock clock;
         Outbox outbox;
         Room room(
-            "ABC123", 1, "Alice", configFor(9), options,
+            "4821", 1, "Alice", configFor(9), options,
             [&](PlayerId id, const protocol::Envelope& envelope) {
                 outbox.messages.emplace_back(id, envelope);
             },
@@ -430,7 +430,7 @@ int main() {
         FakeClock clock;
         Outbox outbox;
         Room room(
-            "ABC123", 1, "Alice", configFor(9), options,
+            "4821", 1, "Alice", configFor(9), options,
             [&](PlayerId id, const protocol::Envelope& envelope) {
                 outbox.messages.emplace_back(id, envelope);
             },
@@ -470,7 +470,7 @@ int main() {
         FakeClock clock;
         Outbox outbox;
         Room room(
-            "ABC123", 1, "Alice", configFor(9), options,
+            "4821", 1, "Alice", configFor(9), options,
             [&](PlayerId id, const protocol::Envelope& envelope) {
                 outbox.messages.emplace_back(id, envelope);
             },

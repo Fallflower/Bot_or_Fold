@@ -75,11 +75,11 @@ int main() {
         [&] {
             const RemoteView view = alice.snapshot();
             return view.room.has_value()
-                && view.room->roomCode.size() == 6;
+                && view.room->roomCode.size() == 4;
         },
         5s));
     const std::string roomCode = alice.snapshot().roomCode;
-    assert(roomCode.size() == 6);
+    assert(roomCode.size() == 4);
 
     assert(bob.joinRoom(roomCode));
     assert(waitUntil(

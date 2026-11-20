@@ -65,7 +65,7 @@ int main() {
     net::FramedTransport server(*pair.second);
 
     TableView view;
-    view.meta = TableMeta{"ABC123", 17, 43, 9, 27150};
+    view.meta = TableMeta{"4821", 17, 43, 9, 27150};
     view.table = makeMinimalTable();
 
     const Envelope envelope =
@@ -83,7 +83,7 @@ int main() {
     assert(decoded.id == "tv-1");
     const TableView decodedView =
         parsePayload<TableView>(decoded, message_type::tableView);
-    assert(decodedView.meta.roomCode == "ABC123");
+    assert(decodedView.meta.roomCode == "4821");
     assert(decodedView.meta.handId == 17);
     assert(decodedView.table.state == "preflop");
     assert(decodedView.table.players.size() == 2);
