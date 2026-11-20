@@ -51,5 +51,7 @@ target_include_directories(main PRIVATE
     "${EUI_NEO_ROOT}"
     "${HOLDEM_ROOT}/include"
 )
-target_link_libraries(main PRIVATE holdem_core eui::neo SDL2::SDL2)
+# app.cpp 的在线模式使用 RemoteSession，Android 目标必须像桌面 GUI
+# 一样链接 client 库；holdem_net/holdem_protocol 会作为其公共依赖传递进来。
+target_link_libraries(main PRIVATE holdem_core holdem_client eui::neo SDL2::SDL2)
 eui_neo_configure_app(main)

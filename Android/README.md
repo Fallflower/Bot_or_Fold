@@ -37,6 +37,50 @@ The debug APK is written to:
 Android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
+### Linux 构建
+
+Linux 无需安装 Android Studio，可使用命令行 SDK/Gradle 构建。本机已验证的工具链：
+
+- JDK 21（`JAVA_HOME`）
+- Gradle `9.4.1`（也可使用 EUI-NEO 自带的 wrapper）
+- Android SDK Platform 36、Build-Tools 36.0.0
+- Android NDK `27.0.12077973`
+- CMake `3.22.1`
+- SDL2 `2.32.10`，默认缓存到 `Android/.deps/SDL2-2.32.10`
+
+SDK 组件可通过 `sdkmanager` 安装：
+
+```bash
+sdkmanager "platform-tools" "platforms;android-36" \
+    "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+```
+
+在仓库根目录运行：
+
+```bash
+./Android/scripts/build-apk.sh
+```
+
+脚本会按以下顺序查找工具：
+
+- JDK：`JAVA_HOME`、`~/.local/opt/jdk-21`、Android Studio 的 JBR
+- Android SDK：`ANDROID_HOME`、`ANDROID_SDK_ROOT`、`~/Android/Sdk`
+- Gradle：`GRADLE_BIN`、`~/.local/opt/gradle-9.4.1`、系统 `gradle`、EUI-NEO wrapper
+
+可通过参数覆盖：
+
+```bash
+./Android/scripts/build-apk.sh \
+    --sdl2-dir /path/to/SDL2-2.32.10 \
+    --task :app:assembleRelease \
+    --proxy http://127.0.0.1:9090
+```
+
+`--proxy` 只应在网络确实无法直连时使用；脚本仅把代理参数传给 Gradle JVM。
+
+Android 目标通过 `holdem_client` 链接在线模式的 `RemoteSession`；不要只链接
+`holdem_core`，否则原生库会在链接阶段缺少 client 符号。
+
 The Android target builds the real Holdem setup page, game core, and table GUI. The
 setup page follows the user's device orientation and switches between its
 single-column and two-column layouts using the actual SDL viewport. Starting a game
