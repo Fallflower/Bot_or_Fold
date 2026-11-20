@@ -45,6 +45,14 @@ constexpr eui::Color kGold{0.82f, 0.60f, 0.17f, 1.0f};
 constexpr eui::Color kGoldHover{0.91f, 0.68f, 0.22f, 1.0f};
 constexpr eui::Color kGoldPressed{0.70f, 0.49f, 0.12f, 1.0f};
 
+#if defined(__ANDROID__)
+// Android 是 edge-to-edge 绘制，y=18 会落在系统状态栏后面；下移
+// 到状态栏下方，保证断线提示的文字完整可见。
+constexpr float kOnlineStatusTop = 56.0f;
+#else
+constexpr float kOnlineStatusTop = 18.0f;
+#endif
+
 // ============================================================================
 // 牌桌布局手动调节区
 // ============================================================================
@@ -619,6 +627,11 @@ void beginOnline() {
 
     state.onlineActive = true;
     state.onlineConnecting = true;
+    // 在线房间/牌桌使用固定横屏布局。提前在等待页完成方向切换，
+    // 避免进入房间后才旋转，EUI 的 retained layer 会在旋转时留下
+    // 旧座位卡片，造成桌面缩到左上角或玩家框重复/缺失。
+    holdem::gui::requestPresentation(
+        holdem::gui::Presentation::Game, kTableWidth, kTableHeight);
     state.nextReconnectAt = std::chrono::steady_clock::now();
     startOnlinePolling();
     const std::string name =
@@ -700,6 +713,8 @@ void beginOnlineResume() {
     state.onlineShownHandId = 0;
     state.onlineActive = true;
     state.onlineConnecting = true;
+    holdem::gui::requestPresentation(
+        holdem::gui::Presentation::Game, kTableWidth, kTableHeight);
     state.nextReconnectAt = std::chrono::steady_clock::now();
     startOnlinePolling();
     const std::string token = state.savedToken;
@@ -3078,7 +3093,7 @@ void composeOnlineStatusOverlay(eui::Ui& ui, const eui::Screen& screen) {
     const float width = std::min(screen.width - 32.0f, 460.0f);
     const float x = (screen.width - width) * 0.5f;
     ui.stack("online.status.overlay")
-        .position(x, 18.0f).size(width, 44.0f).zIndex(600)
+        .position(x, kOnlineStatusTop).size(width, 44.0f).zIndex(600)
         .content([&] {
             ui.rect("online.status.bg").size(width, 44.0f)
                 .color({0.30f, 0.075f, 0.085f, 0.94f}).radius(8.0f)
