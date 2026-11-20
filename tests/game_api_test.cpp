@@ -33,6 +33,10 @@ int main() {
 
     const TableSnapshot initial = game.snapshot();
     assert(initial.players.size() == 2);
+    // 单挑时 dealer 座位是 SB，另一位是 BB；快照标签必须与 find()
+    // 及实际行动顺序一致。
+    assert(initial.players[0].position == " B B ");
+    assert(initial.players[1].position == " S B ");
     assert(initial.publicCards.size() == 5);
     assert(initial.players[0].human);
     assert(initial.players[0].cards[0].visible);

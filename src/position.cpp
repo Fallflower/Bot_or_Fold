@@ -53,6 +53,11 @@ void Position::step() {
 }
 
 std::string Position::operator[](int pi) const {
+    // 单挑时按钮兼小盲，dealer 座位显示 SB，另一位显示 BB。
+    // 多人数仍按 poss 的环形顺序映射。
+    if (playerNum == 2) {
+        return pi == dealer ? " S B " : " B B ";
+    }
     return poss[(playerNum - 1 - dealer + pi) % playerNum];
 }
 

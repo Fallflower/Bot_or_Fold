@@ -223,6 +223,9 @@ struct UiState {
     std::string savedToken;
     bool savedSessionLoaded = false;
     std::uint64_t onlineShownHandId = 0;
+    // 在线房间/牌桌的座位和按钮会随消息整体重排。Android 上只做增量
+    // 重绘会留下旧座位和旧点击区域，因此每次远端状态更新强制全量重绘。
+    std::uint64_t onlinePaintedGeneration = 0;
     std::chrono::steady_clock::time_point nextReconnectAt{};
 
     // 本机局域网宿主。localHostActive 表示 UI 已把当前在线会话
@@ -1974,6 +1977,7 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                                           140.0f, kGold, kGoldHover, kGoldPressed,
                                           [] {
                                               state.onlineShowTable = true;
+                                              app::detail::requestFullPaint();
                                               app::requestUpdate();
                                           });
                             }
@@ -2825,6 +2829,9 @@ void humanActions(eui::Ui& ui, const ControllerView& view, float width) {
 void returnToSetup() {
     if (state.onlineActive) {
         state.onlineShowTable = false;
+        // 牌桌与房间使用两套完全不同的全屏布局；只请求增量更新会留下
+        // 上一帧的牌桌/座位残影，Android 上尤其明显。
+        app::detail::requestFullPaint();
         app::requestUpdate();
         return;
     }
@@ -2867,6 +2874,7 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
                     .theme(components::theme::dark(), false)
                     .onClick([] {
                         state.onlineShowTable = false;
+                        app::detail::requestFullPaint();
                         app::requestUpdate();
                     }).build();
                 ui.text("game.round.done")
@@ -3107,7 +3115,11 @@ void composeError(eui::Ui& ui, const eui::Screen& screen, const ControllerView& 
                             components::button(ui, "error.dismiss")
                                 .size(150.0f, 40.0f).text("Dismiss").radius(6.0f)
                                 .colors(kRed, kRedHover, kRedPressed)
-                                .onClick([] { activeFrontend().dismissError(); }).build();
+                                .onClick([] {
+                                    activeFrontend().dismissError();
+                                    app::detail::requestFullPaint();
+                                    app::requestUpdate();
+                                }).build();
                         }).build();
                 }).build();
         }).build();
@@ -3164,6 +3176,13 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
             leaveOnline(true);
         }
     }
+    if (state.onlineActive) {
+        const holdem::client::RemoteView onlineView = remote.snapshot();
+        if (onlineView.generation != state.onlinePaintedGeneration) {
+            state.onlinePaintedGeneration = onlineView.generation;
+            app::detail::requestFullPaint();
+        }
+    }
     if (state.onlineActive) ensureOnlineProgress();
 
     ControllerView view = activeFrontend().view();
@@ -3186,6 +3205,7 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
             // 新的一手开始时自动切回牌桌；同一手内允许玩家回到房间页。
             state.onlineShownHandId = handId;
             state.onlineShowTable = true;
+            app::detail::requestFullPaint();
         }
         const bool showTable = remoteView.table.has_value()
             && state.onlineShowTable && (inHand || settled);
