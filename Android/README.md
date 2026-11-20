@@ -81,6 +81,28 @@ sdkmanager "platform-tools" "platforms;android-36" \
 Android 目标通过 `holdem_client` 链接在线模式的 `RemoteSession`；不要只链接
 `holdem_core`，否则原生库会在链接阶段缺少 client 符号。
 
+## 局域网热点宿主
+
+Android 版本内置权威服务器，不需要另开电脑或服务器进程：
+
+1. 打开手机热点，让附近设备连接该热点。
+2. 在游戏中进入 `Online` → `Create room`。
+3. 点击 `Local host` 行的 `Host for hotspot`。
+4. 应用会在当前进程内启动 server，本机客户端通过 `127.0.0.1` 加入；
+   房间桌面会显示 `Host <IP>:<端口>` 和房间码。
+5. 其他玩家选择 `Online` → `Join room`，把上面的 `IP:端口` 填入 `Server`，
+   再输入房间码即可。
+
+实现约束：
+
+- Server 监听 `0.0.0.0:7777`；端口被占用时自动回退到临时端口，UI 显示实际端口。
+- 服务器复用已有 `holdem_server_lib`，最多 16 个 TCP 连接、4 个房间。
+- 热点 IP 从 Android 的 `getifaddrs` 读取，`ap0`/`swlan0` 等热点接口优先显示。
+- Android 仅需 `INTERNET` 权限；不依赖 `ACCESS_WIFI_STATE` 或定位权限。
+- 宿主期间应用保持前台并保持屏幕常亮。返回设置页或离开房间会关闭本地 server。
+- 本机宿主会话不会写入 `holdem_session.txt`，避免下次启动恢复一个已失效的回环房间。
+
+
 The Android target builds the real Holdem setup page, game core, and table GUI. The
 setup page follows the user's device orientation and switches between its
 single-column and two-column layouts using the actual SDL viewport. Starting a game

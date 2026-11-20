@@ -1,5 +1,6 @@
 #include "eui_neo.h"
 #include "gameController.h"
+#include "gui/localHost.h"
 #include "guiPresentation.h"
 #include "holdem/client/remote_session.h"
 #include "position.h"
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -222,6 +224,13 @@ struct UiState {
     bool savedSessionLoaded = false;
     std::uint64_t onlineShownHandId = 0;
     std::chrono::steady_clock::time_point nextReconnectAt{};
+
+    // 本机局域网宿主。localHostActive 表示 UI 已把当前在线会话
+    // 绑定到这个进程内 server；实际监听状态以 LocalHost::running() 为准。
+    std::unique_ptr<holdem::gui::LocalHost> localHost;
+    bool localHostActive = false;
+    std::vector<std::string> localHostAddresses;
+    std::chrono::steady_clock::time_point localHostAddressRefreshAt{};
 };
 
 GameController controller;
@@ -247,6 +256,42 @@ IGameFrontend& activeFrontend() {
     return state.onlineActive
         ? static_cast<IGameFrontend&>(remote)
         : static_cast<IGameFrontend&>(controller);
+}
+
+bool localHostRunning() {
+    return state.localHostActive && state.localHost
+        && state.localHost->running();
+}
+
+void refreshLocalHostAddresses() {
+    if (!state.localHostActive || !state.localHost) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now < state.localHostAddressRefreshAt) return;
+    state.localHostAddressRefreshAt = now + std::chrono::seconds(1);
+    state.localHostAddresses = state.localHost->addresses();
+}
+
+std::string localHostAddressText() {
+    if (!state.localHostActive || !state.localHost) return {};
+    const std::uint16_t port = state.localHost->port();
+    const std::string suffix = ":" + std::to_string(port != 0 ? port : 7777);
+
+    std::string result;
+    const std::size_t count = std::min<std::size_t>(
+        state.localHostAddresses.size(), 2);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!result.empty()) result += ", ";
+        result += state.localHostAddresses[i] + suffix;
+    }
+    if (count == 0) result = "127.0.0.1" + suffix;
+    if (state.localHostAddresses.size() > count) result += ", ...";
+    return result;
+}
+
+void stopLocalHost() {
+    if (state.localHost) state.localHost->stop();
+    state.localHostActive = false;
+    state.localHostAddresses.clear();
 }
 
 bool parseServerAddress(const std::string& address, std::string& host,
@@ -390,6 +435,8 @@ void loadSavedSession() {
 }
 
 void persistSessionIfNeeded(const holdem::client::RemoteView& view) {
+    // 本机宿主的回环会话只在 server 存活期间有效，进程重启后无法恢复。
+    if (state.localHostActive) return;
     if (view.sessionToken.empty()) return;
     if (view.sessionToken == state.savedToken) return;
     state.savedToken = view.sessionToken;
@@ -424,6 +471,7 @@ void pollRemoteLoop() {
 }
 
 void leaveOnline(bool clearSession) {
+    const bool wasLocalHost = state.localHostActive;
     state.onlineActive = false;
     state.onlineConnecting = false;
     state.onlineReconnectInFlight = false;
@@ -433,11 +481,17 @@ void leaveOnline(bool clearSession) {
     state.onlineIntentSent = false;
     state.onlinePollRunning = false;
     state.onlineError.clear();
-    if (clearSession) clearSavedSession();
     app::async::cancel("holdem.online.connect");
     app::async::cancel("holdem.online.reconnect");
     app::async::cancel("holdem.online.poll");
     remote.close();
+    if (wasLocalHost) {
+        stopLocalHost();
+        // 宿主会话结束后回环地址不再有效，避免下次启动显示“恢复会话”。
+        clearSession = true;
+        state.serverAddress = "127.0.0.1:7777";
+    }
+    if (clearSession) clearSavedSession();
     holdem::gui::requestPresentation(
         holdem::gui::Presentation::Setup, kSetupWidth, kSetupHeight);
     app::requestUpdate();
@@ -587,14 +641,44 @@ void beginOnline() {
                 state.onlineIntent = 0;
                 state.onlineIntentSent = false;
                 remote.close();
+                if (state.localHostActive) stopLocalHost();
             }
             app::requestUpdate();
         });
     if (!accepted) {
         state.onlineConnecting = false;
         state.onlineError = "Failed to start the connection task.";
+        if (state.localHostActive) stopLocalHost();
     }
     app::requestUpdate();
+}
+
+void hostLocalGame() {
+    if (state.onlineConnecting) return;
+    state.onlineError.clear();
+    if (!state.localHost) {
+        state.localHost = std::make_unique<holdem::gui::LocalHost>();
+    }
+
+    if (!state.localHost->running()) {
+        std::string error;
+        if (!state.localHost->start(7777, &error)) {
+            state.onlineError = "Failed to start local host: " + error;
+            state.localHostActive = false;
+            return;
+        }
+    }
+
+    state.localHostActive = true;
+    state.localHostAddresses = state.localHost->addresses();
+    state.localHostAddressRefreshAt =
+        std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    state.serverAddress = "127.0.0.1:"
+        + std::to_string(state.localHost->port());
+    state.onlineSelected = true;
+    state.onlineCreate = 0;
+    clearSavedSession();
+    beginOnline();
 }
 
 void beginOnlineResume() {
@@ -1070,8 +1154,8 @@ int setupRowCount() {
     // 第一行 Play mode 在离线和在线模式下都存在。
     if (!state.onlineSelected) return 6;
     // Player name、Server、Create/Join 三行始终存在；
-    // Create 模式追加 Seats/Bots/Mode/Chips，Join 模式只追加房号。
-    return state.onlineCreate == 1 ? 5 : 8;
+    // Create 模式追加 Host/Seats/Bots/Mode/Chips，Join 模式只追加房号。
+    return state.onlineCreate == 1 ? 5 : 9;
 }
 
 float setupFormHeight(const SetupMetrics& metrics, float formWidth,
@@ -1259,6 +1343,18 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         });
                     } else {
                         rows.push_back([&](eui::Ui& rowUi, float width) {
+                            setupRow(rowUi, metrics, "setup.net.host", "Local host", width,
+                                     [&](float controlWidth) {
+                                components::button(rowUi, "setup.net.host.button")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .text("Host on this device")
+                                    .fontSize(metrics.controlFont)
+                                    .radius(6.0f)
+                                    .colors(kGold, kGoldHover, kGoldPressed)
+                                    .onClick(hostLocalGame).build();
+                            });
+                        });
+                        rows.push_back([&](eui::Ui& rowUi, float width) {
                             setupRow(rowUi, metrics, "setup.players", "Seats", width,
                                      [&](float controlWidth) {
                                 components::stepper(rowUi, "setup.players.stepper")
@@ -1405,7 +1501,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     } else if (state.onlineCreate == 1) {
                         hint = "Enter the room code shared by the room owner.";
                     } else {
-                        hint = "Create a room, then choose a seat and ready up.";
+                        hint = "Create a room on a server, or host one on this device for nearby players.";
                     }
                 }
                 text(formUi, "setup.hint", hint, innerWidth,
@@ -1532,7 +1628,8 @@ std::string onlineStatusText(const holdem::client::RemoteView& view) {
 void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
                           const holdem::client::RemoteView& view) {
     const float panelWidth = std::min(560.0f, std::max(320.0f, screen.width - 48.0f));
-    const float panelHeight = 300.0f;
+    const bool hosting = state.localHostActive;
+    const float panelHeight = hosting ? 390.0f : 300.0f;
     const float panelX = std::max(0.0f, (screen.width - panelWidth) * 0.5f);
     const float panelY = std::max(0.0f, (screen.height - panelHeight) * 0.5f);
     ui.stack("online.waiting.panel")
@@ -1548,9 +1645,24 @@ void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
                    32.0f, 88.0f, panelWidth - 64.0f, 58.0f, 16.0f,
                    state.onlineError.empty() ? kMuted : kRedHover,
                    eui::HorizontalAlign::Center);
-            textAt(ui, "online.waiting.server", state.serverAddress,
+            textAt(ui, "online.waiting.server",
+                   hosting ? "Local server" : state.serverAddress,
                    32.0f, 154.0f, panelWidth - 64.0f, 26.0f, 13.0f, kMuted,
                    eui::HorizontalAlign::Center);
+            if (hosting) {
+                textAt(ui, "online.waiting.host.title",
+                       "Hosting for nearby players", 32.0f, 190.0f,
+                       panelWidth - 64.0f, 24.0f, 15.0f, kGold,
+                       eui::HorizontalAlign::Center);
+                textAt(ui, "online.waiting.host.address",
+                       localHostAddressText(), 32.0f, 218.0f,
+                       panelWidth - 64.0f, 32.0f, 14.0f, kText,
+                       eui::HorizontalAlign::Center);
+                textAt(ui, "online.waiting.host.hint",
+                       "Guests: choose Online -> Join room", 32.0f, 254.0f,
+                       panelWidth - 64.0f, 24.0f, 12.0f, kMuted,
+                       eui::HorizontalAlign::Center);
+            }
             components::button(ui, "online.waiting.back")
                 .position((panelWidth - 180.0f) * 0.5f, panelHeight - 76.0f)
                 .size(180.0f, 44.0f).text("Back to setup").radius(7.0f)
@@ -1620,6 +1732,12 @@ void composeLobbyTableStage(eui::Ui& ui,
                    0.0f, height * 0.42f + 68.0f, width, 24.0f, 13.0f,
                    room.phase == holdem::protocol::RoomPhase::InHand ? kGold : kMuted,
                    eui::HorizontalAlign::Center);
+            if (state.localHostActive) {
+                textAt(ui, "lobby.table.host",
+                       "Host " + localHostAddressText(),
+                       0.0f, height * 0.42f + 98.0f, width, 24.0f, 12.0f,
+                       kGold, eui::HorizontalAlign::Center);
+            }
 
             const int count = room.config.maxSeats;
             const int humanIndex = own != nullptr ? own->seat : 0;
@@ -3039,6 +3157,13 @@ const DslAppConfig& dslAppConfig() {
 void compose(eui::Ui& ui, const eui::Screen& screen) {
     loadSavedSession();
     applyDemoEnvironment();
+    if (state.localHostActive) {
+        refreshLocalHostAddresses();
+        if (!localHostRunning()) {
+            // server 意外退出时不能继续显示“房间中”，回到设置页并清理连接。
+            leaveOnline(true);
+        }
+    }
     if (state.onlineActive) ensureOnlineProgress();
 
     ControllerView view = activeFrontend().view();

@@ -223,6 +223,7 @@ if(HOLDEM_BUILD_GUI)
     add_executable(holdem_gui
         ${HOLDEM_EUI_APP_MAIN}
         src/gui/app.cpp
+        src/gui/local_host.cpp
         src/gui/presentation.cpp
         ${HOLDEM_GUI_PLATFORM_SOURCES}
     )
@@ -250,7 +251,7 @@ if(HOLDEM_BUILD_GUI)
     else()
         set_target_properties(holdem_gui PROPERTIES OUTPUT_NAME "bot-or-fold")
     endif()
-    target_link_libraries(holdem_gui PRIVATE holdem_core holdem_client)
+    target_link_libraries(holdem_gui PRIVATE holdem_core holdem_client holdem_server_lib)
     target_compile_options(holdem_gui PRIVATE ${HOLDEM_CXX_FLAGS})
     eui_neo_configure_app(holdem_gui)
     add_custom_command(TARGET holdem_gui POST_BUILD
@@ -441,6 +442,15 @@ if(BUILD_TESTING)
     add_test(NAME tcp_remote_session COMMAND tcp_remote_session_test)
     set_tests_properties(tcp_remote_session PROPERTIES TIMEOUT 40)
 
+    add_executable(local_host_test
+        tests/local_host_test.cpp
+        src/gui/local_host.cpp)
+    target_link_libraries(local_host_test PRIVATE
+        holdem_client holdem_server_lib)
+    target_compile_options(local_host_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME local_host COMMAND local_host_test)
+    set_tests_properties(local_host PROPERTIES TIMEOUT 20)
+
     set(HOLDEM_TEST_TARGETS
         game_api_test
         game_controller_test
@@ -467,6 +477,7 @@ if(BUILD_TESTING)
         remote_session_test
         table_text_test
         tcp_remote_session_test
+        local_host_test
     )
     foreach(holdem_test_target IN LISTS HOLDEM_TEST_TARGETS)
         target_compile_options(${holdem_test_target} PRIVATE ${HOLDEM_TEST_FLAGS})

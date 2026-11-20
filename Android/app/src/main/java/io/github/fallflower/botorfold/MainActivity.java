@@ -4,11 +4,19 @@ import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 
 /** Holdem-owned Android entry point; native/runtime behavior is supplied by EUI-NEO. */
 public class MainActivity extends com.sudoevolve.euineo.MainActivity {
     private volatile boolean gamePresentation = false;
+
+    @Override
+    protected void onCreate(android.os.Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // 热点宿主期间屏幕休眠会让本地 server 被系统挂起，牌桌也随之中断。
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
 
     @Override
     public void setOrientationBis(int width, int height, boolean resizable, String hint) {
