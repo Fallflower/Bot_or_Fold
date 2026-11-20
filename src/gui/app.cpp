@@ -77,7 +77,7 @@ constexpr float kShellPadding = 14.0f;
 // Header 包含标题和其下方的 Table setup 按钮。
 constexpr float kHeaderHeight = 88.0f;
 constexpr float kSectionGap = 8.0f;
-constexpr float kFooterHeight = 56.0f;
+constexpr float kFooterHeight = 64.0f;
 
 // 绿色椭圆桌面相对于可用牌桌区域的尺寸和起点。
 constexpr float kTableXRatio = 0.115f;
@@ -135,12 +135,12 @@ constexpr float kPlayerCommittedYRatio = 0.485f;
 constexpr float kPlayerCommittedHeightRatio = 0.13f;
 constexpr float kPlayerActionYRatio = 0.68f;
 constexpr float kPlayerActionHeightRatio = 0.25f;
-constexpr float kPlayerNameFontRatio = 0.085f;
-constexpr float kPlayerDetailFontRatio = 0.072f;
-constexpr float kPlayerNameFontMin = 14.0f;
-constexpr float kPlayerNameFontMax = 30.0f;
-constexpr float kPlayerDetailFontMin = 12.0f;
-constexpr float kPlayerDetailFontMax = 24.0f;
+constexpr float kPlayerNameFontRatio = 0.090f;
+constexpr float kPlayerDetailFontRatio = 0.078f;
+constexpr float kPlayerNameFontMin = 16.0f;
+constexpr float kPlayerNameFontMax = 34.0f;
+constexpr float kPlayerDetailFontMin = 14.0f;
+constexpr float kPlayerDetailFontMax = 28.0f;
 constexpr float kPlayerFontLineHeightExtra = 3.0f;
 
 // Dealer 圆形标记尺寸及其相对玩家框右上角的偏移。
@@ -165,7 +165,7 @@ constexpr float kPotBadgeGapRatio = 0.10f;
 namespace action_layout {
 
 // Raise 滑动条调节参数。
-constexpr float kRaiseSliderHeight = 54.0f;
+constexpr float kRaiseSliderHeight = 60.0f;
 constexpr float kRaiseSliderTrackHeightRatio = 0.14f;
 constexpr float kRaiseSliderKnobHeightRatio = 0.40f;
 // 滑动条位置到筹码数量采用幂函数，左侧提供更细的 1 筹码级调节，
@@ -796,6 +796,15 @@ std::string selectedPositionName() {
     return compactPosition(positions[state.humanPlayerIndex]);
 }
 
+std::string verticalWord(const std::string& word) {
+    std::string result;
+    for (char ch : word) {
+        if (!result.empty()) result.push_back('\n');
+        result.push_back(ch);
+    }
+    return result;
+}
+
 bool hasAction(const DecisionRequest& decision, ACTION action) {
     return std::find(decision.legalActions.begin(), decision.legalActions.end(), action)
         != decision.legalActions.end();
@@ -1102,7 +1111,7 @@ SetupMetrics setupMetrics(const eui::Screen& screen, bool twoColumns,
     metrics.titleFont = std::clamp(40.0f * metrics.scale, 22.0f, 50.0f);
     metrics.subtitleFont = std::clamp(20.0f * metrics.scale, 11.0f, 25.0f);
     metrics.hintFont = std::clamp(17.0f * metrics.scale, 9.0f, 22.0f);
-    metrics.buttonFont = std::clamp(22.0f * metrics.scale, 12.0f, 28.0f);
+    metrics.buttonFont = std::clamp(26.0f * metrics.scale, 14.0f, 34.0f);
     return metrics;
 }
 
@@ -1181,12 +1190,11 @@ float setupRowHeight(const SetupMetrics& metrics, float width) {
 
 bool setupUsesTwoColumns(const eui::Screen& screen) {
     // 平板横屏常见的 1520x952 逻辑尺寸也应使用双栏：在线表单固定为
-    // 9 行，单栏在 952 高度下会接近/超过窗口。离线表单沿用原有阈值，
-    // 避免无谓改变首页布局。
-    const float maxHeight = state.onlineSelected ? 1000.0f : 820.0f;
+    // 9 行，单栏在 952 高度下会接近/超过窗口。离线/在线共用同一阈值，
+    // 避免切换 Play mode 时整页在单栏和双栏之间跳变。
     return screen.width >= 1100.0f
         && screen.width >= screen.height * 1.35f
-        && screen.height <= maxHeight;
+        && screen.height <= 1000.0f;
 }
 
 bool setupShowsResume() {
@@ -1613,7 +1621,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                 ? "Create local room"
                                 : (state.onlineCreate == 1
                                     ? "Join room" : "Create online room"))
-                            : "Start game")
+                            : "Start")
                         .fontSize(metrics.buttonFont).radius(7.0f)
                         .colors(kGreen, kGreenHover, kGreenPressed)
                         .onClick(startAction).build();
@@ -1674,15 +1682,20 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                         const float buttonHeight = contentHeight * 0.78f;
                                         const float buttonX = (actionWidth - buttonWidth) * 0.5f;
                                         const float buttonY = (contentHeight - buttonHeight) * 0.5f;
+                                        const std::string actionWord =
+                                            state.onlineSelected
+                                                ? (state.onlineCreate == 1
+                                                    ? "JOIN" : "CREATE")
+                                                : "START";
+                                        // 右侧操作面板很高，旧实现沿用表单按钮
+                                        // 字号，导致大按钮里只有一小串竖排字母。
+                                        const float actionFont = std::clamp(
+                                            buttonWidth * 0.28f, 24.0f, 46.0f);
                                         components::button(ui, "setup.start")
                                             .position(buttonX, buttonY)
                                             .size(buttonWidth, buttonHeight)
-                                            .text(state.onlineSelected
-                                                ? (state.onlineCreate == 1
-                                                    ? "J\nO\nI\nN"
-                                                    : "C\nR\nE\nA\nT\nE")
-                                                : "S\nT\nA\nR\nT\n\nG\nA\nM\nE")
-                                            .fontSize(metrics.buttonFont).radius(7.0f)
+                                            .text(verticalWord(actionWord))
+                                            .fontSize(actionFont).radius(7.0f)
                                             .colors(kGreen, kGreenHover, kGreenPressed)
                                             .onClick(startAction).build();
                                     }).build();
@@ -1741,33 +1754,34 @@ void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
                 .color(kSurface).radius(10.0f).border(1.0f, kBorder)
                 .shadow(28.0f, 0.0f, 10.0f, {0.0f, 0.0f, 0.0f, 0.34f}).build();
             textAt(ui, "online.waiting.title", "Online", 24.0f, 24.0f,
-                   panelWidth - 48.0f, 46.0f, 30.0f, kText,
+                   panelWidth - 48.0f, 48.0f, 34.0f, kText,
                    eui::HorizontalAlign::Center);
             textAt(ui, "online.waiting.status", onlineStatusText(view),
-                   32.0f, 88.0f, panelWidth - 64.0f, 58.0f, 16.0f,
+                   32.0f, 90.0f, panelWidth - 64.0f, 62.0f, 18.0f,
                    state.onlineError.empty() ? kMuted : kRedHover,
                    eui::HorizontalAlign::Center);
             textAt(ui, "online.waiting.server",
                    hosting ? "Local server" : state.serverAddress,
-                   32.0f, 154.0f, panelWidth - 64.0f, 26.0f, 13.0f, kMuted,
+                   32.0f, 158.0f, panelWidth - 64.0f, 28.0f, 15.0f, kMuted,
                    eui::HorizontalAlign::Center);
             if (hosting) {
                 textAt(ui, "online.waiting.host.title",
-                       "Hosting for nearby players", 32.0f, 190.0f,
-                       panelWidth - 64.0f, 24.0f, 15.0f, kGold,
+                       "Hosting for nearby players", 32.0f, 194.0f,
+                       panelWidth - 64.0f, 26.0f, 17.0f, kGold,
                        eui::HorizontalAlign::Center);
                 textAt(ui, "online.waiting.host.address",
-                       localHostAddressText(), 32.0f, 218.0f,
-                       panelWidth - 64.0f, 32.0f, 14.0f, kText,
+                       localHostAddressText(), 32.0f, 224.0f,
+                       panelWidth - 64.0f, 34.0f, 16.0f, kText,
                        eui::HorizontalAlign::Center);
                 textAt(ui, "online.waiting.host.hint",
-                       "Guests: choose Online -> Join room", 32.0f, 254.0f,
-                       panelWidth - 64.0f, 24.0f, 12.0f, kMuted,
+                       "Guests: choose Online -> Join room", 32.0f, 262.0f,
+                       panelWidth - 64.0f, 26.0f, 14.0f, kMuted,
                        eui::HorizontalAlign::Center);
             }
             components::button(ui, "online.waiting.back")
                 .position((panelWidth - 180.0f) * 0.5f, panelHeight - 76.0f)
-                .size(180.0f, 44.0f).text("Back to setup").radius(7.0f)
+                .size(190.0f, 50.0f).text("Back to setup").fontSize(16.0f)
+                .radius(7.0f)
                 .theme(components::theme::dark(), false)
                 .onClick([] { leaveOnline(false); }).build();
         }).build();
@@ -1822,22 +1836,22 @@ void composeLobbyTableStage(eui::Ui& ui,
                 .border(2.0f, {0.20f, 0.64f, 0.37f, 0.58f}).build();
 
             textAt(ui, "lobby.table.code", "Room " + room.roomCode,
-                   0.0f, height * 0.42f, width, 42.0f, 30.0f, kText,
+                   0.0f, height * 0.42f, width, 46.0f, 36.0f, kText,
                    eui::HorizontalAlign::Center);
             const std::string seatedText =
                 std::to_string(room.seats.size()) + " / "
                 + std::to_string(room.config.maxSeats) + " seated";
             textAt(ui, "lobby.table.seated", seatedText,
-                   0.0f, height * 0.42f + 42.0f, width, 26.0f, 15.0f, kMuted,
+                   0.0f, height * 0.42f + 46.0f, width, 28.0f, 17.0f, kMuted,
                    eui::HorizontalAlign::Center);
             textAt(ui, "lobby.table.phase", roomPhaseText(room.phase),
-                   0.0f, height * 0.42f + 68.0f, width, 24.0f, 13.0f,
+                   0.0f, height * 0.42f + 74.0f, width, 26.0f, 15.0f,
                    room.phase == holdem::protocol::RoomPhase::InHand ? kGold : kMuted,
                    eui::HorizontalAlign::Center);
             if (state.localHostActive) {
                 textAt(ui, "lobby.table.host",
                        "Host " + localHostAddressText(),
-                       0.0f, height * 0.42f + 98.0f, width, 24.0f, 12.0f,
+                       0.0f, height * 0.42f + 106.0f, width, 26.0f, 14.0f,
                        kGold, eui::HorizontalAlign::Center);
             }
 
@@ -1991,15 +2005,15 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                                 .content([&] {
                                     textAt(ui, "online.header.title",
                                            "Bot or Fold", 0.0f, 0.0f,
-                                           innerWidth * 0.32f, 40.0f, 32.0f, kText);
+                                           innerWidth * 0.32f, 42.0f, 36.0f, kText);
                                     textAt(ui, "online.header.room",
                                            "Room " + room.roomCode,
-                                           0.0f, 42.0f, innerWidth * 0.32f, 28.0f,
-                                           15.0f, kMuted);
+                                           0.0f, 44.0f, innerWidth * 0.32f, 30.0f,
+                                           17.0f, kMuted);
                                 }).build();
                             text(ui, "online.header.phase",
                                  roomPhaseText(room.phase),
-                                 innerWidth * 0.36f, 44.0f, 24.0f,
+                                 innerWidth * 0.36f, 44.0f, 28.0f,
                                  room.phase == holdem::protocol::RoomPhase::InHand
                                      ? kGold : kMuted,
                                  eui::HorizontalAlign::Center);
@@ -2010,7 +2024,7 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                                      + " seats  |  "
                                      + std::to_string(room.config.startingChips)
                                      + " chips",
-                                 innerWidth * 0.32f, 44.0f, 15.0f, kMuted,
+                                 innerWidth * 0.32f, 44.0f, 17.0f, kMuted,
                                  eui::HorizontalAlign::Right);
                         }).build();
 
@@ -2032,29 +2046,29 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                                                        const std::function<void()>& callback,
                                                        bool enabled = true) {
                                 components::button(ui, id)
-                                    .position(actionX, 0.0f).size(width, 48.0f)
-                                    .text(label).radius(7.0f).fontSize(15.0f)
+                                    .position(actionX, 0.0f).size(width, 56.0f)
+                                    .text(label).radius(7.0f).fontSize(18.0f)
                                     .colors(normal, hover, pressed)
                                     .disabled(!enabled)
                                     .onClick(callback).build();
-                                actionX += width + 10.0f;
+                                actionX += width + 12.0f;
                             };
 
                             if (seated && waitingPhase) {
-                                addAction("online.action.stand", "Stand", 110.0f,
+                                addAction("online.action.stand", "Stand", 124.0f,
                                           kSurfaceRaised, kBorder, kSurface,
                                           [] { remote.stand(); });
                                 if (own->sittingOut) {
-                                    addAction("online.action.rebuy", "Re-buy", 120.0f,
+                                    addAction("online.action.rebuy", "Re-buy", 134.0f,
                                               kGold, kGoldHover, kGoldPressed,
                                               [] { remote.rebuy(); });
                                 } else if (!ready) {
-                                    addAction("online.action.ready", "Ready", 120.0f,
+                                    addAction("online.action.ready", "Ready", 134.0f,
                                               kGreen, kGreenHover, kGreenPressed,
                                               [] { remote.setReady(true); });
                                 } else {
                                     addAction("online.action.unready", "Unready",
-                                              130.0f, kGold, kGoldHover, kGoldPressed,
+                                              146.0f, kGold, kGoldHover, kGoldPressed,
                                               [] { remote.setReady(false); });
                                 }
                             }
@@ -2062,18 +2076,18 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                             if (isRoomOwner(view)
                                 && room.phase == holdem::protocol::RoomPhase::Waiting) {
                                 addAction("online.action.start", "Start game",
-                                          150.0f, kGreen, kGreenHover, kGreenPressed,
+                                          172.0f, kGreen, kGreenHover, kGreenPressed,
                                           [] { remote.startGame(); }, canStartHand);
                             }
                             if (isRoomOwner(view)
                                 && room.phase == holdem::protocol::RoomPhase::Settled) {
                                 addAction("online.action.next", "Next hand",
-                                          140.0f, kGreen, kGreenHover, kGreenPressed,
+                                          158.0f, kGreen, kGreenHover, kGreenPressed,
                                           [] { remote.nextHand(); }, canStartHand);
                             }
                             if (view.table.has_value()) {
                                 addAction("online.action.table", "View table",
-                                          140.0f, kGold, kGoldHover, kGoldPressed,
+                                          158.0f, kGold, kGoldHover, kGoldPressed,
                                           [] {
                                               state.onlineShowTable = true;
                                               app::detail::requestFullPaint();
@@ -2088,13 +2102,13 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                                         ? "Waiting for the room to start."
                                         : "Hand in progress.");
                                 textAt(ui, "online.footer.hint", hint, 0.0f, 0.0f,
-                                       innerWidth - 130.0f, 48.0f, 15.0f, kMuted);
+                                       innerWidth - 146.0f, 56.0f, 17.0f, kMuted);
                             }
 
                             components::button(ui, "online.action.leave")
-                                .position(innerWidth - 110.0f, 0.0f)
-                                .size(110.0f, 48.0f).text("Leave").radius(7.0f)
-                                .fontSize(15.0f)
+                                .position(innerWidth - 124.0f, 0.0f)
+                                .size(124.0f, 56.0f).text("Leave").radius(7.0f)
+                                .fontSize(18.0f)
                                 .colors(kRed, kRedHover, kRedPressed)
                                 .onClick([] { leaveOnline(true); }).build();
                         }).build();
@@ -2314,13 +2328,19 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                 + (hasSecondaryLine ? actionHeight * 0.03f : 0.0f);
             const float primaryHeight = actionHeight
                 * (hasSecondaryLine ? 0.50f : 1.0f);
-            const float primaryFont = hasSecondaryLine
+            float primaryFont = hasSecondaryLine
                 ? std::max(10.0f, detailFont * 0.90f) : detailFont;
+            // 牌型文本（如 "Full House: T over J"）比动作词长得多。
+            // 在座位卡内按长度缩小，并允许无第二行时换行，避免被裁掉。
+            if (roomSeat == nullptr && bottomText.primary.size() > 12) {
+                primaryFont = std::max(12.0f, primaryFont * 0.80f);
+            }
             ui.text(id + ".action").position(
                     infoX, primaryY)
                 .size(infoWidth, primaryHeight)
                 .text(bottomText.primary).fontSize(primaryFont)
                 .lineHeight(primaryFont + 1.0f)
+                .wrap(roomSeat == nullptr && !hasSecondaryLine)
                 .color(actionColor)
                 .horizontalAlign(eui::HorizontalAlign::Center)
                 .verticalAlign(eui::VerticalAlign::Center).build();
@@ -2543,8 +2563,8 @@ void composeCommunity(eui::Ui& ui, const TableSnapshot& table,
                 .border(1.0f, kGold).build();
             text(ui, "game.pot.badge.text", potText, badgeWidth, badgeHeight,
                  result.settled
-                     ? std::clamp(cardWidth * 0.17f, 16.0f, 24.0f)
-                     : std::clamp(cardWidth * 0.24f, 18.0f, 28.0f),
+                     ? std::clamp(cardWidth * 0.19f, 18.0f, 28.0f)
+                     : std::clamp(cardWidth * 0.26f, 20.0f, 32.0f),
                  kGold, eui::HorizontalAlign::Center);
         }).build();
 }
@@ -2859,16 +2879,16 @@ void composeRaiseSlider(eui::Ui& ui, const DecisionRequest& decision,
             const float labelHeight = height * 0.45f;
             ui.text(id + ".minimum").position(0.0f, labelY)
                 .size(width * 0.25f, labelHeight)
-                .text(std::to_string(minimum)).fontSize(12.0f).lineHeight(16.0f)
+                .text(std::to_string(minimum)).fontSize(14.0f).lineHeight(18.0f)
                 .color(kMuted).verticalAlign(eui::VerticalAlign::Center).build();
             ui.text(id + ".current").position(width * 0.25f, labelY)
                 .size(width * 0.50f, labelHeight)
-                .text(std::to_string(state.raiseAmount)).fontSize(15.0f).lineHeight(19.0f)
+                .text(std::to_string(state.raiseAmount)).fontSize(18.0f).lineHeight(22.0f)
                 .color(kGold).horizontalAlign(eui::HorizontalAlign::Center)
                 .verticalAlign(eui::VerticalAlign::Center).build();
             ui.text(id + ".maximum").position(width * 0.75f, labelY)
                 .size(width * 0.25f, labelHeight)
-                .text(std::to_string(maximum)).fontSize(12.0f).lineHeight(16.0f)
+                .text(std::to_string(maximum)).fontSize(14.0f).lineHeight(18.0f)
                 .color(kMuted).horizontalAlign(eui::HorizontalAlign::Right)
                 .verticalAlign(eui::VerticalAlign::Center).build();
 
@@ -2899,26 +2919,28 @@ void humanActions(eui::Ui& ui, const ControllerView& view, float width) {
     const float raiseControlWidth = std::clamp(width * 0.22f, 230.0f, 380.0f);
 
     ui.row("game.actions")
-        .size(width, 56.0f).gap(10.0f)
+        .size(width, 64.0f).gap(10.0f)
         .alignItems(eui::Align::CENTER).justifyContent(eui::Align::CENTER)
         .content([&] {
-            text(ui, "game.action.prompt", "Your action", 100.0f, 44.0f, 14.0f, kGold);
+            text(ui, "game.action.prompt", "Your action", 124.0f, 52.0f, 18.0f, kGold);
             components::button(ui, "game.action.fold")
-                .size(100.0f, 44.0f).text("Fold").radius(6.0f)
+                .size(112.0f, 52.0f).text("Fold").fontSize(18.0f).radius(6.0f)
                 .colors(kRed, kRedHover, kRedPressed).disabled(!canFold)
                 .onClick([] { activeFrontend().submitHumanAction({FOLD, 0}); }).build();
             components::button(ui, "game.action.call")
-                .size(145.0f, 44.0f)
+                .size(150.0f, 52.0f)
                 .text(decision.chipsToCall == 0
                     ? "Check" : "Call " + std::to_string(decision.chipsToCall))
+                .fontSize(18.0f)
                 .radius(6.0f).colors(kGreen, kGreenHover, kGreenPressed)
                 .disabled(!canCall)
                 .onClick([] { activeFrontend().submitHumanAction({CALL, 0}); }).build();
             composeRaiseSlider(ui, decision, canRaise, raiseControlWidth);
             components::button(ui, "game.action.raise")
-                .size(145.0f, 44.0f)
+                .size(150.0f, 52.0f)
                 .text(state.raiseAmount == decision.maxRaise
                     ? "All-in" : "Raise " + std::to_string(state.raiseAmount))
+                .fontSize(18.0f)
                 .radius(6.0f).colors(kGold, kGoldHover, kGoldPressed)
                 .disabled(!canRaise)
                 .onClick([] { activeFrontend().submitHumanAction({RAISE, state.raiseAmount}); }).build();
@@ -2949,8 +2971,13 @@ void nextRound() {
 }
 
 void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
-    const float nextX = std::clamp(width * 0.32f, 110.0f, width - 180.0f);
-    const float resultX = std::min(width - 220.0f, nextX + 190.0f);
+    // 左：Next；中：状态文本；右：Room。旧布局让状态文本从按钮下方
+    // 开始，文字会压在 Next 按钮上。
+    const float nextX = std::clamp(
+        width * 0.30f, 110.0f, std::max(110.0f, width - 520.0f));
+    const float roomX = std::max(0.0f, width - 172.0f);
+    const float statusX = std::max(nextX + 200.0f, width * 0.44f);
+    const float statusWidth = std::max(0.0f, roomX - statusX - 12.0f);
     if (state.onlineActive) {
         const holdem::client::RemoteView remoteView = remote.snapshot();
         const bool owner = isRoomOwner(remoteView);
@@ -2958,18 +2985,20 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
             && remoteView.room->phase == holdem::protocol::RoomPhase::Settled
             && roomCanStart(*remoteView.room);
         ui.stack("game.round.actions")
-            .size(width, 48.0f)
+            .size(width, 64.0f)
             .content([&] {
                 if (canNext) {
                     components::button(ui, "game.round.next")
                         .position(nextX, 0.0f)
-                        .size(180.0f, 44.0f).text("Next hand").radius(6.0f)
+                        .size(180.0f, 52.0f).text("Next hand")
+                        .fontSize(17.0f).radius(6.0f)
                         .colors(kGreen, kGreenHover, kGreenPressed)
                         .onClick([] { remote.nextHand(); }).build();
                 }
                 components::button(ui, "game.round.room")
-                    .position(resultX, 0.0f)
-                    .size(160.0f, 44.0f).text("Room").radius(6.0f)
+                    .position(roomX, 0.0f)
+                    .size(160.0f, 52.0f).text("Room")
+                    .fontSize(17.0f).radius(6.0f)
                     .theme(components::theme::dark(), false)
                     .onClick([] {
                         state.onlineShowTable = false;
@@ -2977,33 +3006,34 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
                         app::requestUpdate();
                     }).build();
                 ui.text("game.round.done")
-                    .position(std::max(0.0f, resultX - 250.0f), 0.0f)
-                    .size(240.0f, 44.0f)
+                    .position(statusX, 0.0f)
+                    .size(statusWidth, 52.0f)
                     .text(canNext ? "Result shown on table"
                                   : "Waiting for the next hand...")
-                    .fontSize(14.0f).lineHeight(18.0f).color(kGreenHover)
+                    .fontSize(16.0f).lineHeight(20.0f).color(kGreenHover)
                     .verticalAlign(eui::VerticalAlign::Center).build();
             }).build();
         return;
     }
 
     ui.stack("game.round.actions")
-        .size(width, 48.0f)
+        .size(width, 64.0f)
         .content([&] {
             if (!view.table.roundSettled) {
-                ui.text("game.round.done").position(resultX, 0.0f)
-                    .size(220.0f, 44.0f).text("Settling result...")
-                    .fontSize(14.0f).lineHeight(18.0f).color(kGold)
+                ui.text("game.round.done").position(statusX, 0.0f)
+                    .size(statusWidth, 52.0f).text("Settling result...")
+                    .fontSize(16.0f).lineHeight(20.0f).color(kGold)
                     .verticalAlign(eui::VerticalAlign::Center).build();
             } else {
                 components::button(ui, "game.round.next")
                     .position(nextX, 0.0f)
-                    .size(180.0f, 44.0f).text("Next round").radius(6.0f)
+                    .size(180.0f, 52.0f).text("Next round")
+                    .fontSize(17.0f).radius(6.0f)
                     .colors(kGreen, kGreenHover, kGreenPressed)
                     .onClick(nextRound).build();
-                ui.text("game.round.done").position(resultX, 0.0f)
-                    .size(220.0f, 44.0f).text("Result shown on table")
-                    .fontSize(14.0f).lineHeight(18.0f).color(kGreenHover)
+                ui.text("game.round.done").position(statusX, 0.0f)
+                    .size(statusWidth, 52.0f).text("Result shown on table")
+                    .fontSize(16.0f).lineHeight(20.0f).color(kGreenHover)
                     .verticalAlign(eui::VerticalAlign::Center).build();
             }
         }).build();
@@ -3090,11 +3120,12 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                                 .size(innerWidth * 0.32f, table_layout::kHeaderHeight)
                                 .content([&] {
                                     text(ui, "game.title", "Bot or Fold", innerWidth * 0.32f,
-                                         40.0f, 32.0f);
+                                         42.0f, 36.0f);
                                     components::button(ui, "game.header.setup")
-                                        .position(0.0f, 42.0f)
-                                        .size(170.0f, 40.0f)
+                                        .position(0.0f, 44.0f)
+                                        .size(180.0f, 44.0f)
                                         .text(state.onlineActive ? "Room" : "Table setup")
+                                        .fontSize(18.0f)
                                         .radius(6.0f)
                                         .theme(components::theme::dark(), false)
                                         .onClick(returnToSetup).build();
@@ -3109,7 +3140,7 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                                 : (view.state == ControllerState::BotThinking
                                     ? "Bot is thinking..." : "Round complete");
                             text(ui, "game.street", view.table.state + "  -  " + status,
-                                 innerWidth * 0.36f, 44.0f, 24.0f,
+                                 innerWidth * 0.36f, 44.0f, 28.0f,
                                  (view.state == ControllerState::BotThinking
                                      && !state.onlineActive) ? kGold : kMuted,
                                  eui::HorizontalAlign::Center);
@@ -3123,7 +3154,7 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                                 : (view.config.mode == GameMode::Standard
                                     ? "STANDARD" : "SHORT DECK");
                             text(ui, "game.mode", modeText,
-                                 innerWidth * 0.32f, 44.0f, 24.0f, kMuted,
+                                 innerWidth * 0.32f, 44.0f, 26.0f, kMuted,
                                  eui::HorizontalAlign::Right);
                         }).build();
 
@@ -3177,21 +3208,21 @@ void composeOnlineStatusOverlay(eui::Ui& ui, const eui::Screen& screen) {
     const float width = std::min(screen.width - 32.0f, 460.0f);
     const float x = (screen.width - width) * 0.5f;
     ui.stack("online.status.overlay")
-        .position(x, kOnlineStatusTop).size(width, 44.0f).zIndex(600)
+        .position(x, kOnlineStatusTop).size(width, 48.0f).zIndex(600)
         .content([&] {
-            ui.rect("online.status.bg").size(width, 44.0f)
+            ui.rect("online.status.bg").size(width, 48.0f)
                 .color({0.30f, 0.075f, 0.085f, 0.94f}).radius(8.0f)
                 .border(1.0f, kRedHover).build();
             textAt(ui, "online.status.text", message, 0.0f, 0.0f,
-                   width, 44.0f, 15.0f, kText,
+                   width, 48.0f, 17.0f, kText,
                    eui::HorizontalAlign::Center);
         }).build();
 }
 
 void composeError(eui::Ui& ui, const eui::Screen& screen, const ControllerView& view) {
     if (view.state != ControllerState::Error) return;
-    const float panelX = std::max(0.0f, (screen.width - 440.0f) * 0.5f);
-    const float panelY = std::max(0.0f, (screen.height - 190.0f) * 0.5f);
+    const float panelX = std::max(0.0f, (screen.width - 460.0f) * 0.5f);
+    const float panelY = std::max(0.0f, (screen.height - 216.0f) * 0.5f);
     ui.stack("error.overlay")
         .size(screen.width, screen.height)
         .zIndex(1000)
@@ -3199,20 +3230,21 @@ void composeError(eui::Ui& ui, const eui::Screen& screen, const ControllerView& 
             ui.rect("error.scrim").size(screen.width, screen.height)
                 .color({0.0f, 0.0f, 0.0f, 0.68f}).interactive().build();
             ui.stack("error.panel")
-                .position(panelX, panelY).size(440.0f, 190.0f)
+                .position(panelX, panelY).size(460.0f, 216.0f)
                 .content([&] {
                     ui.rect("error.panel.background")
-                        .size(440.0f, 190.0f).color(kSurface).radius(8.0f)
+                        .size(460.0f, 216.0f).color(kSurface).radius(8.0f)
                         .border(1.0f, kRed).build();
                     ui.column("error.content")
-                        .size(440.0f, 190.0f).padding(20.0f).gap(12.0f)
+                        .size(460.0f, 216.0f).padding(20.0f).gap(12.0f)
                         .content([&] {
-                            text(ui, "error.title", "Action failed", 400.0f, 28.0f, 20.0f, kRedHover);
-                            ui.text("error.message").size(400.0f, 62.0f)
-                                .text(view.errorMessage).fontSize(14.0f).lineHeight(19.0f)
+                            text(ui, "error.title", "Action failed", 420.0f, 30.0f, 22.0f, kRedHover);
+                            ui.text("error.message").size(420.0f, 66.0f)
+                                .text(view.errorMessage).fontSize(16.0f).lineHeight(22.0f)
                                 .wrap(true).color(kText).build();
                             components::button(ui, "error.dismiss")
-                                .size(150.0f, 40.0f).text("Dismiss").radius(6.0f)
+                                .size(160.0f, 44.0f).text("Dismiss").fontSize(16.0f)
+                                .radius(6.0f)
                                 .colors(kRed, kRedHover, kRedPressed)
                                 .onClick([] {
                                     activeFrontend().dismissError();
