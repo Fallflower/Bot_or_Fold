@@ -53,6 +53,14 @@ constexpr float kOnlineStatusTop = 56.0f;
 constexpr float kOnlineStatusTop = 18.0f;
 #endif
 
+#if defined(__ANDROID__)
+// Android 的默认玩法是手机热点/局域网自建房间；桌面端保持连接远程
+// 服务器的历史行为，同时允许在表单中切换。
+constexpr bool kDefaultLocalServer = true;
+#else
+constexpr bool kDefaultLocalServer = false;
+#endif
+
 // ============================================================================
 // 牌桌布局手动调节区
 // ============================================================================
@@ -225,6 +233,7 @@ struct UiState {
     int onlineIntent = 0;  // 0 none, 1 create, 2 join
     int onlineCreate = 0;  // 0 create, 1 join
     int onlineBots = 0;    // 0 no bots, 1 fill empty seats
+    bool serverLocal = kDefaultLocalServer;
     std::string serverAddress = "127.0.0.1:7777";
     std::string joinCode;
     std::string onlineError;
@@ -408,12 +417,14 @@ void applyDemoEnvironment() {
     }
     if (const char* value = std::getenv("BOT_OR_FOLD_SERVER")) {
         state.serverAddress = value;
+        state.serverLocal = false;
     }
     if (const char* value = std::getenv("BOT_OR_FOLD_NAME")) {
         state.playerName = value;
     }
     if (const char* value = std::getenv("BOT_OR_FOLD_ROOM")) {
         state.onlineSelected = true;
+        state.serverLocal = false;
         state.onlineCreate = 1;
         state.joinCode = value;
     }
@@ -443,6 +454,8 @@ void loadSavedSession() {
     if (!server.empty()) state.serverAddress = server;
     if (!name.empty()) state.playerName = name;
     state.onlineSelected = true;
+    // 保存的 token 一定属于某个远程服务器；不能按本机宿主恢复。
+    state.serverLocal = false;
 }
 
 void persistSessionIfNeeded(const holdem::client::RemoteView& view) {
@@ -604,9 +617,13 @@ void ensureOnlineProgress() {
     }
 }
 
+bool startLocalHostForOnline();
+
 void beginOnline() {
     if (state.onlineConnecting) return;
     state.onlineError.clear();
+    // 本机宿主只能创建房间；加入房间必须选择 Remote。
+    if (state.serverLocal) state.onlineCreate = 0;
     state.onlineIntent = state.onlineCreate == 0 ? 1 : 2;
     state.onlineIntentSent = false;
     state.onlineShowTable = false;
@@ -618,10 +635,13 @@ void beginOnline() {
         return;
     }
 
+    if (state.serverLocal && !startLocalHostForOnline()) return;
+
     std::string host;
     std::uint16_t port = 0;
     if (!parseServerAddress(trimmed(state.serverAddress), host, port)) {
         state.onlineError = "Server must be HOST or HOST:PORT.";
+        if (state.serverLocal) stopLocalHost();
         return;
     }
 
@@ -669,9 +689,7 @@ void beginOnline() {
     app::requestUpdate();
 }
 
-void hostLocalGame() {
-    if (state.onlineConnecting) return;
-    state.onlineError.clear();
+bool startLocalHostForOnline() {
     if (!state.localHost) {
         state.localHost = std::make_unique<holdem::gui::LocalHost>();
     }
@@ -681,7 +699,7 @@ void hostLocalGame() {
         if (!state.localHost->start(7777, &error)) {
             state.onlineError = "Failed to start local host: " + error;
             state.localHostActive = false;
-            return;
+            return false;
         }
     }
 
@@ -694,11 +712,14 @@ void hostLocalGame() {
     state.onlineSelected = true;
     state.onlineCreate = 0;
     clearSavedSession();
-    beginOnline();
+    return true;
 }
 
 void beginOnlineResume() {
-    if (state.onlineConnecting || state.savedToken.empty()) return;
+    if (state.onlineConnecting || state.savedToken.empty()
+        || state.serverLocal) {
+        return;
+    }
     std::string host;
     std::uint16_t port = 0;
     if (!parseServerAddress(trimmed(state.serverAddress), host, port)) {
@@ -1165,15 +1186,28 @@ bool setupUsesTwoColumns(const eui::Screen& screen) {
 }
 
 bool setupShowsResume() {
-    return state.onlineSelected && !state.savedToken.empty();
+    return state.onlineSelected && !state.serverLocal
+        && !state.savedToken.empty();
 }
 
 int setupRowCount() {
     // 第一行 Play mode 在离线和在线模式下都存在。
     if (!state.onlineSelected) return 6;
-    // Player name、Server、Create/Join 三行始终存在；
-    // Create 模式追加 Host/Seats/Bots/Mode/Chips，Join 模式只追加房号。
-    return state.onlineCreate == 1 ? 5 : 9;
+    // 在线固定三行：Play mode、Player name、Server(Local/Remote)。
+    int count = 3;
+    if (!state.serverLocal) {
+        // Remote 追加 Room action 和地址；Create 再加 4 行，Join 只加房号。
+        count += 2;
+        if (state.onlineCreate == 1) {
+            ++count;
+        } else {
+            count += 4;
+        }
+    } else {
+        // Local 固定创建房间，不需要 Room action/地址。
+        count += 4;
+    }
+    return count;
 }
 
 float setupFormHeight(const SetupMetrics& metrics, float formWidth,
@@ -1318,60 +1352,23 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
 
                 if (state.onlineSelected) {
                     rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.net.server", "Server", width,
+                        setupRow(rowUi, metrics, "setup.net.location", "Server", width,
                                  [&](float controlWidth) {
-                            components::input(rowUi, "setup.net.server.input")
+                            components::segmented(rowUi, "setup.net.location.segmented")
                                 .size(controlWidth, metrics.controlHeight)
                                 .fontSize(metrics.controlFont)
-                                .value(state.serverAddress)
-                                .placeholder("127.0.0.1:7777")
-                                .onChange([](const std::string& value) {
-                                    state.serverAddress = value;
-                                }).build();
-                        });
-                    });
-                    rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.net.action", "Room action", width,
-                                 [&](float controlWidth) {
-                            components::segmented(rowUi, "setup.net.action.segmented")
-                                .size(controlWidth, metrics.controlHeight)
-                                .fontSize(metrics.controlFont)
-                                .items({"Create room", "Join room"})
-                                .selected(state.onlineCreate)
+                                .items({"Local", "Remote"})
+                                .selected(state.serverLocal ? 0 : 1)
                                 .onChange([](int value) {
-                                    state.onlineCreate = value;
+                                    state.serverLocal = value == 0;
+                                    if (state.serverLocal) state.onlineCreate = 0;
                                     state.onlineError.clear();
                                     state.setupScrollOffset = 0.0f;
                                 }).build();
                         });
                     });
-                    if (state.onlineCreate == 1) {
-                        rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.net.code", "Room code", width,
-                                     [&](float controlWidth) {
-                                components::input(rowUi, "setup.net.code.input")
-                                    .size(controlWidth, metrics.controlHeight)
-                                    .fontSize(metrics.controlFont)
-                                    .value(state.joinCode)
-                                    .placeholder("ABC123")
-                                    .onChange([](const std::string& value) {
-                                        state.joinCode = value;
-                                    }).build();
-                            });
-                        });
-                    } else {
-                        rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.net.host", "Local host", width,
-                                     [&](float controlWidth) {
-                                components::button(rowUi, "setup.net.host.button")
-                                    .size(controlWidth, metrics.controlHeight)
-                                    .text("Host on this device")
-                                    .fontSize(metrics.controlFont)
-                                    .radius(6.0f)
-                                    .colors(kGold, kGoldHover, kGoldPressed)
-                                    .onClick(hostLocalGame).build();
-                            });
-                        });
+
+                    auto addCreateRows = [&] {
                         rows.push_back([&](eui::Ui& rowUi, float width) {
                             setupRow(rowUi, metrics, "setup.players", "Seats", width,
                                      [&](float controlWidth) {
@@ -1422,6 +1419,56 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                     }).build();
                             });
                         });
+                    };
+
+                    if (!state.serverLocal) {
+                        rows.push_back([&](eui::Ui& rowUi, float width) {
+                            setupRow(rowUi, metrics, "setup.net.server", "Address", width,
+                                     [&](float controlWidth) {
+                                components::input(rowUi, "setup.net.server.input")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .value(state.serverAddress)
+                                    .placeholder("192.168.1.2:7777")
+                                    .onChange([](const std::string& value) {
+                                        state.serverAddress = value;
+                                    }).build();
+                            });
+                        });
+                        rows.push_back([&](eui::Ui& rowUi, float width) {
+                            setupRow(rowUi, metrics, "setup.net.action", "Room action", width,
+                                     [&](float controlWidth) {
+                                components::segmented(rowUi, "setup.net.action.segmented")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .items({"Create room", "Join room"})
+                                    .selected(state.onlineCreate)
+                                    .onChange([](int value) {
+                                        state.onlineCreate = value;
+                                        state.onlineError.clear();
+                                        state.setupScrollOffset = 0.0f;
+                                    }).build();
+                            });
+                        });
+                        if (state.onlineCreate == 1) {
+                            rows.push_back([&](eui::Ui& rowUi, float width) {
+                                setupRow(rowUi, metrics, "setup.net.code", "Room code", width,
+                                         [&](float controlWidth) {
+                                    components::input(rowUi, "setup.net.code.input")
+                                        .size(controlWidth, metrics.controlHeight)
+                                        .fontSize(metrics.controlFont)
+                                        .value(state.joinCode)
+                                        .placeholder("ABC123")
+                                        .onChange([](const std::string& value) {
+                                            state.joinCode = value;
+                                        }).build();
+                                });
+                            });
+                        } else {
+                            addCreateRows();
+                        }
+                    } else {
+                        addCreateRows();
                     }
                 } else {
                     rows.push_back([&](eui::Ui& rowUi, float width) {
@@ -1516,10 +1563,12 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     if (!state.onlineError.empty()) {
                         hint = state.onlineError;
                         hintColor = kRedHover;
+                    } else if (state.serverLocal) {
+                        hint = "A local server starts on this device when you create the room.";
                     } else if (state.onlineCreate == 1) {
                         hint = "Enter the room code shared by the room owner.";
                     } else {
-                        hint = "Create a room on a server, or host one on this device for nearby players.";
+                        hint = "Create a room on the remote server.";
                     }
                 }
                 text(formUi, "setup.hint", hint, innerWidth,
@@ -1528,7 +1577,10 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     components::button(formUi, "setup.start")
                         .size(innerWidth, 52.0f * metrics.scale)
                         .text(state.onlineSelected
-                            ? (state.onlineCreate == 1 ? "Join room" : "Create online room")
+                            ? (state.serverLocal
+                                ? "Create local room"
+                                : (state.onlineCreate == 1
+                                    ? "Join room" : "Create online room"))
                             : "Start game")
                         .fontSize(metrics.buttonFont).radius(7.0f)
                         .colors(kGreen, kGreenHover, kGreenPressed)
