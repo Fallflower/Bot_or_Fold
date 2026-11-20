@@ -1180,9 +1180,13 @@ float setupRowHeight(const SetupMetrics& metrics, float width) {
 }
 
 bool setupUsesTwoColumns(const eui::Screen& screen) {
+    // 平板横屏常见的 1520x952 逻辑尺寸也应使用双栏：在线表单固定为
+    // 9 行，单栏在 952 高度下会接近/超过窗口。离线表单沿用原有阈值，
+    // 避免无谓改变首页布局。
+    const float maxHeight = state.onlineSelected ? 1000.0f : 820.0f;
     return screen.width >= 1100.0f
         && screen.width >= screen.height * 1.35f
-        && screen.height < 820.0f;
+        && screen.height <= maxHeight;
 }
 
 bool setupShowsResume() {
@@ -1193,19 +1197,13 @@ bool setupShowsResume() {
 int setupRowCount() {
     // 第一行 Play mode 在离线和在线模式下都存在。
     if (!state.onlineSelected) return 6;
-    // 在线固定三行：Play mode、Player name、Server(Local/Remote)。
-    int count = 3;
-    if (!state.serverLocal) {
-        // Remote 追加 Room action 和地址；Create 再加 4 行，Join 只加房号。
-        count += 2;
-        if (state.onlineCreate == 1) {
-            ++count;
-        } else {
-            count += 4;
-        }
-    } else {
-        // Local 固定创建房间，不需要 Room action/地址。
+    // 在线固定五行：Play mode、Player name、Server、Address、Room action。
+    int count = 5;
+    if (state.serverLocal || state.onlineCreate == 0) {
+        // 本机宿主固定创建房间；远程 Create 同样展开四个房间配置行。
         count += 4;
+    } else {
+        ++count;
     }
     return count;
 }
@@ -1368,6 +1366,72 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         });
                     });
 
+                    // Address 与 Room action 始终占据固定行高。Local 模式
+                    // 显示本机提示而不是移除该行，避免切换 Server 时整页
+                    // 重新排版、输入框跳动以及面板高度突然增加。
+                    rows.push_back([&](eui::Ui& rowUi, float width) {
+                        setupRow(rowUi, metrics, "setup.net.server", "Address", width,
+                                 [&](float controlWidth) {
+                            if (state.serverLocal) {
+                                rowUi.stack("setup.net.local.address")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .content([&] {
+                                        rowUi.rect("setup.net.local.address.bg")
+                                            .size(controlWidth, metrics.controlHeight)
+                                            .color(kBackground).radius(6.0f)
+                                            .border(1.0f, kBorder).build();
+                                        textAt(rowUi, "setup.net.local.address.text",
+                                               "Created on this device",
+                                               0.0f, 0.0f, controlWidth,
+                                               metrics.controlHeight,
+                                               metrics.controlFont * 0.82f,
+                                               kMuted,
+                                               eui::HorizontalAlign::Center);
+                                    }).build();
+                            } else {
+                                components::input(rowUi, "setup.net.server.input")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .value(state.serverAddress)
+                                    .placeholder("192.168.1.2:7777")
+                                    .onChange([](const std::string& value) {
+                                        state.serverAddress = value;
+                                    }).build();
+                            }
+                        });
+                    });
+                    rows.push_back([&](eui::Ui& rowUi, float width) {
+                        setupRow(rowUi, metrics, "setup.net.action", "Room action", width,
+                                 [&](float controlWidth) {
+                            if (state.serverLocal) {
+                                rowUi.stack("setup.net.local.action")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .content([&] {
+                                        rowUi.rect("setup.net.local.action.bg")
+                                            .size(controlWidth, metrics.controlHeight)
+                                            .color(kBackground).radius(6.0f)
+                                            .border(1.0f, kBorder).build();
+                                        textAt(rowUi, "setup.net.local.action.text",
+                                               "Create room (auto)", 0.0f, 0.0f,
+                                               controlWidth, metrics.controlHeight,
+                                               metrics.controlFont * 0.82f, kMuted,
+                                               eui::HorizontalAlign::Center);
+                                    }).build();
+                            } else {
+                                components::segmented(rowUi, "setup.net.action.segmented")
+                                    .size(controlWidth, metrics.controlHeight)
+                                    .fontSize(metrics.controlFont)
+                                    .items({"Create room", "Join room"})
+                                    .selected(state.onlineCreate)
+                                    .onChange([](int value) {
+                                        state.onlineCreate = value;
+                                        state.onlineError.clear();
+                                        state.setupScrollOffset = 0.0f;
+                                    }).build();
+                            }
+                        });
+                    });
+
                     auto addCreateRows = [&] {
                         rows.push_back([&](eui::Ui& rowUi, float width) {
                             setupRow(rowUi, metrics, "setup.players", "Seats", width,
@@ -1421,52 +1485,20 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         });
                     };
 
-                    if (!state.serverLocal) {
+                    if (!state.serverLocal && state.onlineCreate == 1) {
                         rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.net.server", "Address", width,
+                            setupRow(rowUi, metrics, "setup.net.code", "Room code", width,
                                      [&](float controlWidth) {
-                                components::input(rowUi, "setup.net.server.input")
+                                components::input(rowUi, "setup.net.code.input")
                                     .size(controlWidth, metrics.controlHeight)
                                     .fontSize(metrics.controlFont)
-                                    .value(state.serverAddress)
-                                    .placeholder("192.168.1.2:7777")
+                                    .value(state.joinCode)
+                                    .placeholder("ABC123")
                                     .onChange([](const std::string& value) {
-                                        state.serverAddress = value;
+                                        state.joinCode = value;
                                     }).build();
                             });
                         });
-                        rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.net.action", "Room action", width,
-                                     [&](float controlWidth) {
-                                components::segmented(rowUi, "setup.net.action.segmented")
-                                    .size(controlWidth, metrics.controlHeight)
-                                    .fontSize(metrics.controlFont)
-                                    .items({"Create room", "Join room"})
-                                    .selected(state.onlineCreate)
-                                    .onChange([](int value) {
-                                        state.onlineCreate = value;
-                                        state.onlineError.clear();
-                                        state.setupScrollOffset = 0.0f;
-                                    }).build();
-                            });
-                        });
-                        if (state.onlineCreate == 1) {
-                            rows.push_back([&](eui::Ui& rowUi, float width) {
-                                setupRow(rowUi, metrics, "setup.net.code", "Room code", width,
-                                         [&](float controlWidth) {
-                                    components::input(rowUi, "setup.net.code.input")
-                                        .size(controlWidth, metrics.controlHeight)
-                                        .fontSize(metrics.controlFont)
-                                        .value(state.joinCode)
-                                        .placeholder("ABC123")
-                                        .onChange([](const std::string& value) {
-                                            state.joinCode = value;
-                                        }).build();
-                                });
-                            });
-                        } else {
-                            addCreateRows();
-                        }
                     } else {
                         addCreateRows();
                     }
