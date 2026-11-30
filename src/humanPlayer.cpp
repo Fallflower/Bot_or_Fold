@@ -24,7 +24,7 @@ ACTION HumanPlayer<NumT>::makeAction(const gameInfo<NumT>& info, int &betAmount)
                 items.emplace_back(
                     "跟注 " + std::to_string(info.chipsToCall), key++);
             } else {
-                items.emplace_back("看牌", key++);
+                items.emplace_back("过牌", key++);
             }
             break;
         case RAISE:

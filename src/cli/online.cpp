@@ -470,6 +470,24 @@ struct MenuEntry {
     std::string label;
 };
 
+void printMenuPrompt(const std::vector<MenuEntry>& entries,
+                     bool choicePrompt) {
+    if (choicePrompt) {
+        std::cout << "请选择：{";
+        for (const MenuEntry& entry : entries) {
+            std::cout << entry.key << ' ';
+        }
+        std::cout << "q [Esc]}: " << std::flush;
+        return;
+    }
+    std::cout << "请选择：[";
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (i > 0) std::cout << ' ';
+        std::cout << entries[i].key;
+    }
+    std::cout << " q/Esc]: " << std::flush;
+}
+
 void printMenuEntries(const std::vector<MenuEntry>& entries,
                       bool includePrompt, bool choicePrompt = false,
                       const char* quitLabel = "退出",
@@ -497,22 +515,7 @@ void printMenuEntries(const std::vector<MenuEntry>& entries,
     }
     row(quitLabel, quitKeyText);
     std::cout << border << '\n';
-    if (includePrompt) {
-        if (choicePrompt) {
-            std::cout << "请选择：{";
-            for (const MenuEntry& entry : entries) {
-                std::cout << entry.key << ' ';
-            }
-            std::cout << "q [Esc]}: " << std::flush;
-        } else {
-            std::cout << "请选择：[";
-            for (std::size_t i = 0; i < entries.size(); ++i) {
-                if (i > 0) std::cout << ' ';
-                std::cout << entries[i].key;
-            }
-            std::cout << " q/Esc]: " << std::flush;
-        }
-    }
+    if (includePrompt) printMenuPrompt(entries, choicePrompt);
 }
 
 bool confirmQuit() {
@@ -537,12 +540,22 @@ bool confirmQuit() {
     }
 }
 
-void printActionTimer(int remainingMs) {
+std::string actionTimerText(int remainingMs) {
     std::ostringstream value;
     value << std::fixed << std::setprecision(1)
           << (static_cast<double>(remainingMs) / 1000.0) << 's';
-    std::cout << "\r剩余时间：" << holdem::cli::padRight(value.str(), 6)
-              << std::flush;
+    return "剩余时间：" + holdem::cli::padRight(value.str(), 6);
+}
+
+void printActionTimerInitial(int remainingMs) {
+    std::cout << actionTimerText(remainingMs) << '\n';
+}
+
+// 提示行必须保持在终端最后一行，光标停在冒号后。更新计时器时
+// 临时上移一行、清行重写，再恢复光标位置。
+void printActionTimerUpdate(int remainingMs) {
+    std::cout << "\033[s\033[1A\r\033[2K"
+              << actionTimerText(remainingMs) << "\033[u" << std::flush;
 }
 
 int waitMenu(const std::vector<MenuEntry>& entries,
@@ -552,11 +565,11 @@ int waitMenu(const std::vector<MenuEntry>& entries,
              bool showTimer = false) {
     // 渲染后到进入等待之间可能已经有新消息；先比较版本号，避免漏掉更新。
     if (session.generation() != renderedGeneration) return kMenuRefresh;
-    printMenuEntries(entries, true, choicePrompt);
+    printMenuEntries(entries, false, choicePrompt);
     if (showTimer) {
-        std::cout << '\n';
-        printActionTimer(session.remainingActionMs());
+        printActionTimerInitial(session.remainingActionMs());
     }
+    printMenuPrompt(entries, choicePrompt);
     const auto finishTimer = [&] {
         if (showTimer) std::cout << '\n';
     };
@@ -566,7 +579,7 @@ int waitMenu(const std::vector<MenuEntry>& entries,
             finishTimer();
             return kMenuRefresh;
         }
-        if (showTimer) printActionTimer(session.remainingActionMs());
+        if (showTimer) printActionTimerUpdate(session.remainingActionMs());
         if (keyAvailable()) {
             int key = readKey();
             if (key < 0) {
@@ -700,7 +713,7 @@ int runActionMenu(client::RemoteSession& session,
         items.push_back(
             {nextKey++,
              decision.chipsToCall == 0
-                 ? "看牌"
+                 ? "过牌"
                  : "跟注 " + std::to_string(decision.chipsToCall),
              1});
     }

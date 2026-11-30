@@ -141,7 +141,7 @@ def is_waiting_menu(text):
 
 def action_items(text):
     return [(m.group(1).strip(), m.group(2))
-            for m in re.finditer(r"=== (弃牌|看牌|跟注[^\n]*|加注|全下[^\n]*)\s+\[(\d)\] ===", text)]
+            for m in re.finditer(r"=== (弃牌|过牌|跟注[^\n]*|加注|全下[^\n]*)\s+\[(\d)\] ===", text)]
 
 
 def submit_action_key(text, prefer_fold=False):
@@ -151,7 +151,7 @@ def submit_action_key(text, prefer_fold=False):
             if label.startswith("弃牌"):
                 return key, label
     for label, key in items:
-        if label.startswith("看牌") or label.startswith("跟注"):
+        if label.startswith("过牌") or label.startswith("跟注"):
             return key, label
     if items:
         return items[0][1], items[0][0]

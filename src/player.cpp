@@ -3,7 +3,7 @@
 
 std::ostream &actInfo::output(std::ostream &out) const {
     if (act == CALL && betAmount == 0) {
-        out << holdem::cli::padRight("看牌", 6);
+        out << holdem::cli::padRight("过牌", 6);
     } else {
         out << holdem::cli::padRight(holdem::cli::actionText(act), 6);
         if (act == RAISE || act == CALL) {

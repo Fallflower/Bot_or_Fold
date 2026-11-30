@@ -71,7 +71,7 @@ void printTableSnapshot(std::ostream& out, const TableSnapshot& table) {
             && player.lastAction.stateCode == table.stateCode) {
             if (player.lastAction.act == CALL
                 && player.lastAction.betAmount == 0) {
-                action = "看牌";
+                action = "过牌";
             } else {
                 action = cli::actionText(player.lastAction.act);
                 if (player.lastAction.act != FOLD) {
