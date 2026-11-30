@@ -1,6 +1,8 @@
 #ifndef __CLIMENU_H__
 #define __CLIMENU_H__
+#include "cliText.h"
 #include "position.h"
+#include <iostream>
 #ifdef _WIN32
 #include <windows.h>
 inline void clearScreen() {
@@ -55,25 +57,28 @@ inline void setConsoleToUTF8() {
 
 inline void showPositionMenu(const Position& pos)
 {
-	std::cout << "=== Select Position ======" << std::endl;
-	for (int i = 0; i < pos.getPlayerNum(); i++) {
-		std::cout << "=== " << pos[i] << " \t  [" << i << "]  ===" << std::endl;
-	}
-	std::cout << "==========================" << std::endl;
+    std::cout << "=== 选择你的位置 ==========" << std::endl;
+    for (int i = 0; i < pos.getPlayerNum(); i++) {
+        std::cout << "=== "
+                  << holdem::cli::padRight(
+                         holdem::cli::positionText(pos[i]), 6)
+                  << " [" << i << "] ===" << std::endl;
+    }
+    std::cout << "==========================" << std::endl;
 }
 
 inline void showGameModeMenu() {
-    std::cout << "=== Select Game Mode =====" << std::endl;
-    std::cout << "=== 1. Standard    [1] ===" << std::endl;
-    std::cout << "=== 2. Short Deck  [2] ===" << std::endl;
-	std::cout << "=== QUIT         [Esc] ===" << std::endl;
+    std::cout << "=== 选择游戏模式 =========" << std::endl;
+    std::cout << "=== 标准德州      [1] ===" << std::endl;
+    std::cout << "=== 短牌          [2] ===" << std::endl;
+    std::cout << "=== 退出        [Esc] ===" << std::endl;
     std::cout << "==========================" << std::endl;
 }
 
 inline void ifContinueMenu() {
-    std::cout << "======= Next round? ======" << std::endl;
-    std::cout << "=== Yeees          [1] ===" << std::endl;
-    std::cout << "=== Noooo    [Esc]/[2] ===" << std::endl;
+    std::cout << "======= 再来一轮？ =======" << std::endl;
+    std::cout << "=== 继续          [1] ===" << std::endl;
+    std::cout << "=== 退出    [Esc]/[2] ===" << std::endl;
     std::cout << "==========================" << std::endl;
 }
 

@@ -3,6 +3,7 @@
 #include "assistant.h"
 #include "card.h"
 #include "cliMenu.h"
+#include "cliText.h"
 #include "holdem/client/remote_session.h"
 #include "tableText.h"
 
@@ -39,7 +40,7 @@ constexpr int kMenuSent = -4;
 struct OnlineOptions {
     std::string host;
     std::uint16_t port = 7777;
-    std::string name = "Player";
+    std::string name = "玩家";
     std::string room;
     bool create = false;
     bool configSpecified = false;
@@ -50,17 +51,17 @@ struct OnlineOptions {
 
 void printUsage(const char* program) {
     std::cout
-        << "Usage: " << program << " --connect HOST[:PORT] [options]\n"
-        << "  --name NAME                  Player name\n"
-        << "  --room CODE                  Join a room directly\n"
-        << "  --create                     Create a room after connecting\n"
-        << "  --seats N                    Room seats 2..9 (default 2)\n"
-        << "  --mode standard|short        Game mode (default standard)\n"
-        << "  --chips N                    Starting chips (default 200)\n"
-        << "  --bots                       Fill empty seats with bots\n"
-        << "  --no-color                   Disable ANSI card colors\n"
-        << "  --plain                      Disable screen clearing\n"
-        << "  --help                       Show this message\n";
+        << "用法：" << program << " --connect 主机[:端口] [选项]\n"
+        << "  --name NAME                  玩家名称\n"
+        << "  --room CODE                  直接加入房间（4 位数字）\n"
+        << "  --create                     连接后创建房间\n"
+        << "  --seats N                    房间座位 2..9（默认 2）\n"
+        << "  --mode standard|short        游戏模式（默认 standard）\n"
+        << "  --chips N                    初始筹码（默认 200）\n"
+        << "  --bots                       空座补满机器人\n"
+        << "  --no-color                   关闭牌面 ANSI 颜色\n"
+        << "  --plain                      关闭清屏\n"
+        << "  --help                       显示帮助\n";
 }
 
 bool parseInt(const std::string& text, int minimum, int maximum,
@@ -87,13 +88,13 @@ bool parseEndpoint(const std::string& endpoint, OnlineOptions& options,
         options.host = endpoint.substr(0, colon);
         int port = 0;
         if (!parseInt(endpoint.substr(colon + 1), 1, 65535, port)) {
-            error = "invalid port in --connect";
+            error = "--connect 端口无效";
             return false;
         }
         options.port = static_cast<std::uint16_t>(port);
     }
     if (options.host.empty()) {
-        error = "--connect requires a host";
+        error = "--connect 需要主机地址";
         return false;
     }
     return true;
@@ -111,7 +112,7 @@ bool parseOnlineOptions(int argc, char** argv, OnlineOptions& options,
         const std::string argument = argv[i];
         auto next = [&](const char* name) -> std::string {
             if (i + 1 >= argc) {
-                error = std::string("missing value for ") + name;
+                error = std::string("缺少参数值：") + name;
                 return {};
             }
             return argv[++i];
@@ -137,7 +138,7 @@ bool parseOnlineOptions(int argc, char** argv, OnlineOptions& options,
         } else if (argument == "--seats") {
             int seats = 0;
             if (!parseInt(next("--seats"), 2, 9, seats)) {
-                error = "invalid --seats";
+                error = "--seats 无效";
                 return false;
             }
             options.config.maxSeats = seats;
@@ -152,13 +153,13 @@ bool parseOnlineOptions(int argc, char** argv, OnlineOptions& options,
                 options.config.mode = GameMode::ShortDeck;
                 options.configSpecified = true;
             } else {
-                error = "invalid --mode";
+                error = "--mode 无效";
                 return false;
             }
         } else if (argument == "--chips") {
             int chips = 0;
             if (!parseInt(next("--chips"), 2, 100000000, chips)) {
-                error = "invalid --chips";
+                error = "--chips 无效";
                 return false;
             }
             options.config.startingChips = chips;
@@ -171,47 +172,47 @@ bool parseOnlineOptions(int argc, char** argv, OnlineOptions& options,
         } else if (argument == "--plain") {
             options.plain = true;
         } else {
-            error = "unknown option: " + argument;
+            error = "未知参数：" + argument;
             return false;
         }
     }
 
     if (!sawConnect) {
-        error = "--connect is required";
+        error = "必须提供 --connect";
         return false;
     }
     if (options.create && !options.room.empty()) {
-        error = "--room and --create cannot be combined";
+        error = "--room 与 --create 不能同时使用";
         return false;
     }
-    if (options.name.empty()) options.name = "Player";
+    if (options.name.empty()) options.name = "玩家";
     return true;
 }
 
 std::string phaseName(client::SessionPhase phase) {
     switch (phase) {
-    case client::SessionPhase::Disconnected: return "disconnected";
-    case client::SessionPhase::Connecting: return "connecting";
-    case client::SessionPhase::Lobby: return "lobby";
-    case client::SessionPhase::InRoom: return "in room";
-    case client::SessionPhase::InHand: return "in hand";
-    case client::SessionPhase::Reconnecting: return "reconnecting";
+    case client::SessionPhase::Disconnected: return "已断开";
+    case client::SessionPhase::Connecting: return "连接中";
+    case client::SessionPhase::Lobby: return "大厅";
+    case client::SessionPhase::InRoom: return "房间中";
+    case client::SessionPhase::InHand: return "牌局中";
+    case client::SessionPhase::Reconnecting: return "重连中";
     }
-    return "unknown";
+    return "未知";
 }
 
 std::string roomPhaseName(protocol::RoomPhase phase) {
     switch (phase) {
-    case protocol::RoomPhase::Waiting: return "waiting";
-    case protocol::RoomPhase::InHand: return "in_hand";
-    case protocol::RoomPhase::Settled: return "settled";
-    case protocol::RoomPhase::Closed: return "closed";
+    case protocol::RoomPhase::Waiting: return "等待中";
+    case protocol::RoomPhase::InHand: return "牌局进行中";
+    case protocol::RoomPhase::Settled: return "已结算";
+    case protocol::RoomPhase::Closed: return "已关闭";
     }
-    return "unknown";
+    return "未知";
 }
 
 std::string modeName(GameMode mode) {
-    return mode == GameMode::ShortDeck ? "short_deck" : "standard";
+    return mode == GameMode::ShortDeck ? "短牌" : "标准";
 }
 
 std::string stripAnsi(const std::string& text) {
@@ -250,34 +251,46 @@ void renderRoom(const client::RemoteView& view) {
             return seat.playerId == room.ownerId;
         });
     const std::string ownerName =
-        ownerSeat != room.seats.end() ? ownerSeat->name
-                                      : "#" + std::to_string(room.ownerId);
+        ownerSeat != room.seats.end()
+            ? ownerSeat->name
+            : (room.ownerId == view.playerId
+                   ? "你"
+                   : "#" + std::to_string(room.ownerId));
+
+    std::size_t nameWidth = 18;
+    for (const protocol::RoomSeat& seat : room.seats) {
+        nameWidth = std::max(
+            nameWidth, holdem::cli::displayWidth(seat.name));
+    }
 
     std::cout << "================================================================\n";
-    std::cout << "  Room:   " << room.roomCode
-              << "    Phase: " << roomPhaseName(room.phase) << "\n";
-    std::cout << "  Owner:  " << ownerName
-              << "    Mode: " << modeName(room.config.mode)
-              << "    Seats: " << room.config.maxSeats
-              << "    Chips: " << room.config.startingChips << "\n";
+    std::cout << "  房间：  " << room.roomCode
+              << "    阶段：" << roomPhaseName(room.phase) << "\n";
+    std::cout << "  房主：  " << ownerName
+              << "    模式：" << modeName(room.config.mode)
+              << "    座位：" << room.config.maxSeats
+              << "    筹码：" << room.config.startingChips << "\n";
     std::cout << "----------------------------------------------------------------\n";
-    std::cout << "  Seat  Player               Ready  Conn  Bot\n";
+    std::cout << "  " << holdem::cli::padLeft("座位", 4) << "  "
+              << holdem::cli::padRight("玩家", nameWidth) << " "
+              << holdem::cli::padRight("准备", 6)
+              << holdem::cli::padRight("连接", 6) << "机器人\n";
     std::vector<bool> occupied(static_cast<std::size_t>(room.config.maxSeats),
                                false);
     for (const protocol::RoomSeat& seat : room.seats) {
         if (seat.seat >= 0 && seat.seat < room.config.maxSeats) {
             occupied[static_cast<std::size_t>(seat.seat)] = true;
         }
-        std::cout << "  " << std::right << std::setw(4) << seat.seat << "  "
-                  << std::left << std::setw(21) << seat.name
-                  << (seat.sittingOut ? "out   "
-                                      : (seat.ready ? "yes   " : "no    "))
-                  << (seat.connected ? "yes   " : "no    ")
-                  << (seat.isBot ? "bot" : "-  ")
-                  << (seat.playerId == view.playerId ? "  *You" : "")
+        std::cout << "  " << holdem::cli::padLeft(std::to_string(seat.seat), 4)
+                  << "  " << holdem::cli::padRight(seat.name, nameWidth) << " "
+                  << holdem::cli::padRight(
+                         seat.sittingOut ? "暂离" : (seat.ready ? "是" : "否"), 6)
+                  << holdem::cli::padRight(seat.connected ? "是" : "否", 6)
+                  << holdem::cli::padRight(seat.isBot ? "机器人" : "-", 6)
+                  << (seat.playerId == view.playerId ? "  *你" : "")
                   << '\n';
     }
-    std::cout << "  Empty seats:";
+    std::cout << "  空座：";
     bool anyEmpty = false;
     for (int i = 0; i < room.config.maxSeats; ++i) {
         if (!occupied[static_cast<std::size_t>(i)]) {
@@ -285,16 +298,16 @@ void renderRoom(const client::RemoteView& view) {
             anyEmpty = true;
         }
     }
-    if (!anyEmpty) std::cout << " none";
+    if (!anyEmpty) std::cout << " 无";
     const auto own = std::find_if(
         room.seats.begin(), room.seats.end(),
         [&](const protocol::RoomSeat& seat) {
             return seat.playerId == view.playerId;
         });
     if (own != room.seats.end()) {
-        std::cout << "    Your seat: " << own->seat;
+        std::cout << "    你的座位：" << own->seat;
     } else {
-        std::cout << "    You are not seated";
+        std::cout << "    你尚未入座";
     }
     std::cout << "\n================================================================\n";
 }
@@ -307,12 +320,12 @@ void renderHandResult(const client::RemoteView& view,
     const RoundResult& result = view.handResult->result;
 
     std::cout << "----------------------------------------------------------------\n";
-    std::cout << "  Result hand #" << view.handResult->handId << ':';
-    if (result.pots.empty()) std::cout << " no pots";
+    std::cout << "  第 " << view.handResult->handId << " 手结果：";
+    if (result.pots.empty()) std::cout << " 无底池";
     for (std::size_t pi = 0; pi < result.pots.size(); ++pi) {
         const PotResult& pot = result.pots[pi];
-        std::cout << "\n    " << (pi == 0 ? "Main" : "Side")
-                  << " pot " << pot.amount << ':';
+        std::cout << "\n    " << (pi == 0 ? "主池" : "边池")
+                  << " " << pot.amount << "：";
         for (const PlayerAward& award : pot.awards) {
             const PlayerSnapshot* player =
                 view.table.has_value()
@@ -321,7 +334,7 @@ void renderHandResult(const client::RemoteView& view,
             std::cout << ' '
                       << (player != nullptr
                               ? player->name
-                              : "seat " + std::to_string(award.playerIndex))
+                              : "座位 " + std::to_string(award.playerIndex))
                       << " +" << award.amount;
         }
     }
@@ -330,27 +343,27 @@ void renderHandResult(const client::RemoteView& view,
             view.table.has_value()
             ? playerAt(*view.table, refund.playerIndex)
             : nullptr;
-        std::cout << "\n    refund "
+        std::cout << "\n    退还 "
                   << (player != nullptr
                           ? player->name
-                          : "seat " + std::to_string(refund.playerIndex))
+                          : "座位 " + std::to_string(refund.playerIndex))
                   << " +" << refund.amount;
     }
-    if (result.humanToppedUp) std::cout << "\n    you were re-bought";
+    if (result.humanToppedUp) std::cout << "\n    你已被重新买入";
     std::cout << '\n';
 }
 
 void render(const client::RemoteView& view, bool color, bool plain,
             std::uint64_t& lastPrintedHand) {
     if (!plain) clearScreen();
-    std::cout << "== Bot or Fold Online ==\n";
-    std::cout << "Player: " << view.playerName << " (#" << view.playerId
-              << ")  phase=" << phaseName(view.phase);
-    if (!view.roomCode.empty()) std::cout << "  room=" << view.roomCode;
+    std::cout << "== Bot or Fold 在线 ==\n";
+    std::cout << "玩家：" << view.playerName << " (#" << view.playerId
+              << ")  阶段：" << phaseName(view.phase);
+    if (!view.roomCode.empty()) std::cout << "  房间：" << view.roomCode;
     std::cout << '\n';
 
     if (view.lastError.has_value()) {
-        std::cout << "[error " << static_cast<int>(view.lastError->code)
+        std::cout << "[错误 " << static_cast<int>(view.lastError->code)
                   << "] " << view.lastError->message << '\n';
     }
     if (view.room.has_value()) renderRoom(view);
@@ -361,10 +374,10 @@ void render(const client::RemoteView& view, bool color, bool plain,
         if (view.table->table.awaitingHumanAction) {
             const DecisionRequest& decision =
                 view.table->table.decision;
-            std::cout << "Turn: to call=" << decision.chipsToCall
-                      << "  min raise=" << decision.minRaise
-                      << "  max=" << decision.maxRaise
-                      << "  deadline="
+            std::cout << "行动：需跟注 " << decision.chipsToCall
+                      << "  最小加注 " << decision.minRaise
+                      << "  最大 " << decision.maxRaise
+                      << "  剩余 "
                       << view.table->meta.actionDeadlineMs << "ms\n";
         }
     }
@@ -448,11 +461,12 @@ struct MenuEntry {
 
 void printMenuEntries(const std::vector<MenuEntry>& entries,
                       bool includePrompt, bool choicePrompt = false,
-                      const char* quitLabel = "QUIT",
+                      const char* quitLabel = "退出",
                       const char* quitKeyText = "[q]") {
-    std::size_t labelWidth = std::string(quitLabel).size();
+    std::size_t labelWidth = holdem::cli::displayWidth(quitLabel);
     for (const MenuEntry& entry : entries) {
-        labelWidth = std::max(labelWidth, entry.label.size());
+        labelWidth = std::max(
+            labelWidth, holdem::cli::displayWidth(entry.label));
     }
     labelWidth += 2;
     constexpr std::size_t keyWidth = 5;  // 容纳 [1] 与 [Esc]
@@ -461,10 +475,9 @@ void printMenuEntries(const std::vector<MenuEntry>& entries,
 
     const auto row = [&](const std::string& label,
                          const std::string& keyText) {
-        std::cout << "=== " << std::left
-                  << std::setw(static_cast<int>(labelWidth)) << label
-                  << std::right << std::setw(static_cast<int>(keyWidth))
-                  << keyText << " ===\n";
+        std::cout << "=== " << holdem::cli::padRight(label, labelWidth)
+                  << holdem::cli::padLeft(keyText, keyWidth)
+                  << " ===\n";
     };
 
     std::cout << border << '\n';
@@ -475,13 +488,13 @@ void printMenuEntries(const std::vector<MenuEntry>& entries,
     std::cout << border << '\n';
     if (includePrompt) {
         if (choicePrompt) {
-            std::cout << "Please Choose: {";
+            std::cout << "请选择：{";
             for (const MenuEntry& entry : entries) {
                 std::cout << entry.key << ' ';
             }
             std::cout << "q [Esc]}: " << std::flush;
         } else {
-            std::cout << "Please Choose [";
+            std::cout << "请选择：[";
             for (std::size_t i = 0; i < entries.size(); ++i) {
                 if (i > 0) std::cout << ' ';
                 std::cout << entries[i].key;
@@ -493,7 +506,7 @@ void printMenuEntries(const std::vector<MenuEntry>& entries,
 
 bool confirmQuit() {
     RawTerminal raw;
-    std::cout << "\nQuit? [y/N]: " << std::flush;
+    std::cout << "\n退出？[y/N]：" << std::flush;
     for (;;) {
         if (!keyAvailable()) {
             std::this_thread::sleep_for(20ms);
@@ -517,8 +530,8 @@ void printActionTimer(int remainingMs) {
     std::ostringstream value;
     value << std::fixed << std::setprecision(1)
           << (static_cast<double>(remainingMs) / 1000.0) << 's';
-    std::cout << "\rTime left: " << std::left << std::setw(6)
-              << value.str() << std::flush;
+    std::cout << "\r剩余时间：" << holdem::cli::padRight(value.str(), 6)
+              << std::flush;
 }
 
 int waitMenu(const std::vector<MenuEntry>& entries,
@@ -579,8 +592,8 @@ bool readLine(const std::string& prompt, std::string& value) {
 
 int choiceSubmenu(const std::vector<MenuEntry>& entries,
                   const char* options) {
-    printMenuEntries(entries, false, false, "Back", "[Esc]");
-    return Choice("Please Choose: ", options);
+    printMenuEntries(entries, false, false, "返回", "[Esc]");
+    return Choice("请选择：", options);
 }
 
 void createRoomFlow(client::RemoteSession& session) {
@@ -589,26 +602,26 @@ void createRoomFlow(client::RemoteSession& session) {
     // 与 GUI 一致：先收集创建房间的参数，最后才创建房间；
     // 入座是创建成功之后的独立步骤。
     const int modeChoice = choiceSubmenu(
-        {{'1', "Standard"}, {'2', "Short Deck"}}, "12\x1b");
+        {{'1', "标准德州"}, {'2', "短牌"}}, "12\x1b");
     if (modeChoice == 27 || std::tolower(modeChoice) == 'q') return;
     const GameMode mode = modeChoice == '2' ? GameMode::ShortDeck
                                             : GameMode::Standard;
 
     int chips = 200;
-    if (!readLine("Starting chips (default 200): ", line)) return;
+    if (!readLine("初始筹码（默认 200）：", line)) return;
     if (!line.empty() && !parseInt(line, 2, 100000000, chips)) {
-        std::cout << "Invalid chip amount.\n";
+        std::cout << "筹码数量无效。\n";
         return;
     }
 
     const int botsChoice = choiceSubmenu(
-        {{'1', "No bots"}, {'2', "Fill with bots"}}, "12\x1b");
+        {{'1', "不补机器人"}, {'2', "空座补满机器人"}}, "12\x1b");
     if (botsChoice == 27 || std::tolower(botsChoice) == 'q') return;
 
     int capacity = 2;
-    if (!readLine("Room capacity (2-9, default 2): ", line)) return;
+    if (!readLine("房间座位数（2-9，默认 2）：", line)) return;
     if (!line.empty() && !parseInt(line, 2, 9, capacity)) {
-        std::cout << "Invalid room capacity.\n";
+        std::cout << "房间座位数无效。\n";
         return;
     }
 
@@ -618,16 +631,16 @@ void createRoomFlow(client::RemoteSession& session) {
     config.startingChips = chips;
     config.fillWithBots = botsChoice == '2';
     if (!session.createRoom(config)) {
-        std::cout << "Failed to send create_room.\n";
+        std::cout << "发送建房请求失败。\n";
     }
 }
 
 void joinRoomFlow(client::RemoteSession& session) {
     std::string code;
-    if (!readLine("Room code: ", code)) return;
+    if (!readLine("房间码（4 位数字）：", code)) return;
     if (code.empty()) return;
     if (!session.joinRoom(code)) {
-        std::cout << "Failed to send join_room.\n";
+        std::cout << "发送加入房间请求失败。\n";
     }
 }
 
@@ -636,16 +649,16 @@ void sitFlow(client::RemoteSession& session, const client::RemoteView& view) {
         ? view.room->config.maxSeats
         : 9;
     std::string line;
-    if (!readLine("Seat (0-" + std::to_string(maxSeats - 1) + "): ", line)) {
+    if (!readLine("座位（0-" + std::to_string(maxSeats - 1) + "）：", line)) {
         return;
     }
     int seat = 0;
     if (!parseInt(line, 0, maxSeats - 1, seat)) {
-        std::cout << "Invalid seat.\n";
+        std::cout << "座位号无效。\n";
         return;
     }
     if (!session.sit(seat)) {
-        std::cout << "Failed to send sit.\n";
+        std::cout << "发送入座请求失败。\n";
     }
 }
 
@@ -667,21 +680,21 @@ int runActionMenu(client::RemoteSession& session,
             != decision.legalActions.end();
     };
     if (hasAction(FOLD)) {
-        items.push_back({nextKey++, "Fold", 0});
+        items.push_back({nextKey++, "弃牌", 0});
     }
     if (hasAction(CALL)) {
         items.push_back(
             {nextKey++,
              decision.chipsToCall == 0
-                 ? "Check"
-                 : "Call " + std::to_string(decision.chipsToCall),
+                 ? "看牌"
+                 : "跟注 " + std::to_string(decision.chipsToCall),
              1});
     }
     if (hasAction(RAISE)) {
-        items.push_back({nextKey++, "Raise", 2});
+        items.push_back({nextKey++, "加注", 2});
         if (decision.maxRaise > 0) {
             items.push_back(
-                {nextKey++, "All-in " + std::to_string(decision.maxRaise),
+                {nextKey++, "全下 " + std::to_string(decision.maxRaise),
                  3});
         }
     }
@@ -711,14 +724,14 @@ int runActionMenu(client::RemoteSession& session,
     case 2: {
         action = RAISE;
         std::string amountText;
-        if (!readLine("Bet Amount (min " + std::to_string(decision.minRaise)
-                          + ", max " + std::to_string(decision.maxRaise)
-                          + "): ",
+        if (!readLine("加注额（最小 " + std::to_string(decision.minRaise)
+                          + "，最大 " + std::to_string(decision.maxRaise)
+                          + "）：",
                       amountText)
             || !parseInt(amountText, 1, 2000000000, amount)
             || amount < decision.minRaise
             || amount > decision.maxRaise) {
-            std::cout << "Invalid amount.\n";
+            std::cout << "加注额无效。\n";
             return kMenuRefresh;
         }
         break;
@@ -730,7 +743,7 @@ int runActionMenu(client::RemoteSession& session,
     }
 
     if (!session.submitHumanAction({action, amount})) {
-        std::cout << "Failed to send the action.\n";
+        std::cout << "发送行动失败。\n";
         return kMenuRefresh;
     }
     return kMenuSent;
@@ -759,9 +772,9 @@ std::vector<UiEntry> buildMenu(const client::RemoteView& view) {
     std::vector<UiEntry> entries;
     char next = '1';
     if (!view.room.has_value()) {
-        entries.push_back({next++, UiAction::CreateRoom, "Create room"});
-        entries.push_back({next++, UiAction::JoinRoom, "Join room"});
-        entries.push_back({next++, UiAction::Status, "Status"});
+        entries.push_back({next++, UiAction::CreateRoom, "创建房间"});
+        entries.push_back({next++, UiAction::JoinRoom, "加入房间"});
+        entries.push_back({next++, UiAction::Status, "状态"});
         return entries;
     }
 
@@ -779,27 +792,27 @@ std::vector<UiEntry> buildMenu(const client::RemoteView& view) {
 
     if (waitingPhase) {
         if (!seated) {
-            entries.push_back({next++, UiAction::Sit, "Sit down"});
+            entries.push_back({next++, UiAction::Sit, "入座"});
         } else if (own->sittingOut) {
-            entries.push_back({next++, UiAction::Sit, "Change seat"});
-            entries.push_back({next++, UiAction::Stand, "Stand"});
-            entries.push_back({next++, UiAction::Rebuy, "Re-buy"});
+            entries.push_back({next++, UiAction::Sit, "换座"});
+            entries.push_back({next++, UiAction::Stand, "离座"});
+            entries.push_back({next++, UiAction::Rebuy, "重新买入"});
         } else if (!ready) {
-            entries.push_back({next++, UiAction::Sit, "Change seat"});
-            entries.push_back({next++, UiAction::Stand, "Stand"});
-            entries.push_back({next++, UiAction::Ready, "Ready"});
+            entries.push_back({next++, UiAction::Sit, "换座"});
+            entries.push_back({next++, UiAction::Stand, "离座"});
+            entries.push_back({next++, UiAction::Ready, "准备"});
         } else {
-            entries.push_back({next++, UiAction::Unready, "Unready"});
+            entries.push_back({next++, UiAction::Unready, "取消准备"});
         }
         if (room.ownerId == view.playerId) {
             if (room.phase == protocol::RoomPhase::Waiting) {
-                entries.push_back({next++, UiAction::Start, "Start game"});
+                entries.push_back({next++, UiAction::Start, "开始游戏"});
             } else if (room.phase == protocol::RoomPhase::Settled) {
-                entries.push_back({next++, UiAction::Next, "Next hand"});
+                entries.push_back({next++, UiAction::Next, "下一手"});
             }
         }
     }
-    entries.push_back({next++, UiAction::Status, "Status"});
+    entries.push_back({next++, UiAction::Status, "状态"});
     return entries;
 }
 
@@ -810,31 +823,31 @@ void executeMenuAction(UiAction action, client::RemoteSession& session,
         sitFlow(session, view);
         break;
     case UiAction::Stand:
-        if (!session.stand()) std::cout << "Failed to send stand.\n";
+        if (!session.stand()) std::cout << "发送离座请求失败。\n";
         break;
     case UiAction::Ready:
         if (!session.setReady(true)) {
-            std::cout << "Failed to send ready.\n";
+            std::cout << "发送准备请求失败。\n";
         }
         break;
     case UiAction::Unready:
         if (!session.setReady(false)) {
-            std::cout << "Failed to send unready.\n";
+            std::cout << "发送取消准备请求失败。\n";
         }
         break;
     case UiAction::Start:
         if (!session.startGame()) {
-            std::cout << "Failed to send start_game.\n";
+            std::cout << "发送开始游戏请求失败。\n";
         }
         break;
     case UiAction::Next:
         if (!session.nextHand()) {
-            std::cout << "Failed to send next_hand.\n";
+            std::cout << "发送下一手请求失败。\n";
         }
         break;
     case UiAction::Rebuy:
         if (!session.rebuy()) {
-            std::cout << "Failed to send rebuy.\n";
+            std::cout << "发送重新买入请求失败。\n";
         }
         break;
     case UiAction::Status:
@@ -862,11 +875,11 @@ int runOnlineCli(int argc, char** argv) {
     setConsoleToUTF8();
     client::RemoteSession session;
     if (!session.connect(options.host, options.port, &error)) {
-        std::cerr << "connect failed: " << error << '\n';
+        std::cerr << "连接失败：" << error << '\n';
         return 1;
     }
     if (!session.sendHello(options.name)) {
-        std::cerr << "failed to send hello\n";
+        std::cerr << "发送握手请求失败。\n";
         session.close();
         return 1;
     }
@@ -876,15 +889,14 @@ int runOnlineCli(int argc, char** argv) {
         const client::RemoteView view = session.snapshot();
         if (view.phase == client::SessionPhase::Lobby) break;
         if (view.lastError.has_value()) {
-            std::cerr << "handshake failed: " << view.lastError->message
-                      << '\n';
+            std::cerr << "握手失败：" << view.lastError->message << '\n';
             session.close();
             return 1;
         }
         session.waitForChange(50ms);
     }
     if (session.snapshot().phase != client::SessionPhase::Lobby) {
-        std::cerr << "handshake timed out\n";
+        std::cerr << "握手超时。\n";
         session.close();
         return 1;
     }
@@ -892,7 +904,7 @@ int runOnlineCli(int argc, char** argv) {
     if (options.create) {
         if (options.configSpecified) {
             if (!session.createRoom(options.config)) {
-                std::cerr << "failed to send create_room\n";
+                std::cerr << "发送建房请求失败。\n";
                 session.close();
                 return 1;
             }
@@ -902,7 +914,7 @@ int runOnlineCli(int argc, char** argv) {
         }
     } else if (!options.room.empty()) {
         if (!session.joinRoom(options.room)) {
-            std::cerr << "failed to send join_room\n";
+            std::cerr << "发送加入房间请求失败。\n";
             session.close();
             return 1;
         }
@@ -920,11 +932,11 @@ int runOnlineCli(int argc, char** argv) {
         client::RemoteView view = session.snapshot();
         if (view.phase == client::SessionPhase::Disconnected) {
             if (view.sessionToken.empty()) {
-                std::cout << "connection closed.\n";
+                std::cout << "连接已关闭。\n";
                 break;
             }
             if (!reconnectNotice) {
-                std::cout << "connection lost, reconnecting...\n";
+                std::cout << "连接中断，正在重连……\n";
                 reconnectNotice = true;
                 forceRender = true;
             }
@@ -952,8 +964,7 @@ int runOnlineCli(int argc, char** argv) {
                                     &reconnectError)) {
                     session.sendResume(view.sessionToken);
                 } else {
-                    std::cout << "reconnect failed: " << reconnectError
-                              << '\n';
+                    std::cout << "重连失败：" << reconnectError << '\n';
                 }
                 nextReconnect = now + 2s;
             }
@@ -996,7 +1007,7 @@ int runOnlineCli(int argc, char** argv) {
         if (view.table.has_value()
             && !view.table->table.roundEnded) {
             const int key =
-                waitMenu({{'1', "Status"}}, session, view.generation);
+                waitMenu({{'1', "状态"}}, session, view.generation);
             if (key == kMenuQuit) quit = true;
             forceRender = true;
             continue;

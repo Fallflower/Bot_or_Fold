@@ -31,7 +31,7 @@ void runGame(Position& pos, int chips, const std::string& name, int hppi) {
 
             ifContinueMenu();
             int k = 0;
-            k = Choice("Please Choose:", "12\x1b");
+            k = Choice("请选择：", "12\x1b");
             switch (k)
             {
             case '1':
@@ -81,40 +81,40 @@ int main(int argc, char* argv[]) {
     int hppi = -1;
     int mode = 0;
     if (argc > 2 && !parseStrictInt(argv[2], pn)) {
-        std::cerr << "Invalid player count.\n";
+        std::cerr << "玩家人数无效。\n";
         return 2;
     }
     if (argc > 3 && !parseStrictInt(argv[3], chips)) {
-        std::cerr << "Invalid initial chips.\n";
+        std::cerr << "初始筹码无效。\n";
         return 2;
     }
     if (argc > 4 && !parseStrictInt(argv[4], hppi)) {
-        std::cerr << "Invalid human position.\n";
+        std::cerr << "人类玩家位置无效。\n";
         return 2;
     }
     if (argc > 5 && !parseStrictInt(argv[5], mode)) {
-        std::cerr << "Invalid game mode.\n";
+        std::cerr << "游戏模式无效。\n";
         return 2;
     }
 
     if (name.empty()) {
-        std::cout << " Player Name:" << std::flush;
+        std::cout << " 玩家名称：" << std::flush;
         std::cin >> name;
     }
     if (!pn) {
-        std::cout << " Players Num:" << std::flush;
+        std::cout << " 玩家人数：" << std::flush;
         std::cin >> pn;
     }
     if (!chips) {
-        std::cout << " Initial Chips:" << std::flush;
+        std::cout << " 初始筹码：" << std::flush;
         std::cin >> chips;
     }
     if (pn < 2 || pn > 23) {
-        std::cerr << "Player count must be between 2 and 23.\n";
+        std::cerr << "玩家人数必须在 2 到 23 之间。\n";
         return 2;
     }
     if (chips < 2 || chips > 100000000) {
-        std::cerr << "Initial chips must be between 2 and 100000000.\n";
+        std::cerr << "初始筹码必须在 2 到 100000000 之间。\n";
         return 2;
     }
     Position pos(pn, pn-1);
@@ -125,7 +125,7 @@ int main(int argc, char* argv[]) {
     if (!mode) {
         showGameModeMenu();
         int k;
-        k = Choice("Please Choose:", "12\x1b");
+        k = Choice("请选择：", "12\x1b");
         switch (k)
         {
         case '1': mode = 1; break;
@@ -135,11 +135,11 @@ int main(int argc, char* argv[]) {
     }
 
     if (mode == 2 && pn > 15) {
-        std::cerr << "Short Deck supports at most 15 players.\n";
+        std::cerr << "短牌最多支持 15 名玩家。\n";
         return 2;
     }
     if (hppi < 0 || hppi >= pn) {
-        std::cerr << "Human position is out of range.\n";
+        std::cerr << "人类玩家位置超出范围。\n";
         return 2;
     }
 

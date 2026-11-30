@@ -1,16 +1,16 @@
 #include "player.h"
-#include "assistant.h"
-
+#include "cliText.h"
 
 std::ostream &actInfo::output(std::ostream &out) const {
-    if (act == CALL && betAmount == 0)
-        out << std::left << std::setw(6) << "Check";
-    else {
-        out << std::left << std::setw(6) << action2str(act);
-        if (act == RAISE || act == CALL)
-            out << std::right << std::setw(4) << betAmount;
-        else
-            out << std::left << std::setw(4) << ".";
+    if (act == CALL && betAmount == 0) {
+        out << holdem::cli::padRight("看牌", 6);
+    } else {
+        out << holdem::cli::padRight(holdem::cli::actionText(act), 6);
+        if (act == RAISE || act == CALL) {
+            out << holdem::cli::padLeft(std::to_string(betAmount), 4);
+        } else {
+            out << holdem::cli::padRight(".", 4);
+        }
     }
     return out;
 }

@@ -1,5 +1,6 @@
 #include "game.h"
 #include "assistant.h"
+#include "cliText.h"
 #include "pot_calculator.h"
 #include "tableText.h"
 #include <algorithm>
@@ -445,20 +446,20 @@ Game<NumT>::~Game() {
 template<typename NumT>
 void Game<NumT>::show(std::ostream& out) const {
     out << "================================================================" << std::endl;
-    out << "  Public: " << std::endl;
+    out << "  公共牌：" << std::endl;
     out << "\t\t\t";
     for (auto c : deck_.getPubCards()) out << c.toString() << " ";
     out << std::endl;
-    out << "   State:  " << stateStr[stateCode] << std::endl;
-    out << "     Pot:  " << getPot() << std::endl;
+    out << "  阶段：  " << holdem::cli::streetText(stateStr[stateCode]) << std::endl;
+    out << "  底池：  " << getPot() << std::endl;
     if (stateCode >= 3 || isEnd()) {
         auto sidePots = calculateSidePots();
         if (sidePots.size() > 1) {
             for (size_t pi = 0; pi < sidePots.size(); pi++) {
-                out << "     ";
-                if (pi == 0) out << "Main";
-                else out << "Side#" << pi;
-                out << ": " << sidePots[pi].amount << " chips [";
+                out << "    ";
+                if (pi == 0) out << "主池";
+                else out << "边池" << pi;
+                out << "：" << sidePots[pi].amount << " 筹码 [";
                 for (size_t j = 0; j < sidePots[pi].eligiblePlayers.size(); j++) {
                     if (j > 0) out << ",";
                     out << sidePots[pi].eligiblePlayers[j];
@@ -468,23 +469,36 @@ void Game<NumT>::show(std::ostream& out) const {
         }
     }
     out << "----------------------------------------------------------------" << std::endl;
+    std::size_t nameWidth = 6;
+    std::size_t positionWidth = 4;
+    for (int i = 0; i < playerNum; ++i) {
+        nameWidth = std::max(
+            nameWidth, holdem::cli::displayWidth(players[i]->getName()));
+        positionWidth = std::max(
+            positionWidth,
+            holdem::cli::displayWidth(holdem::cli::positionText(pos[i])));
+    }
     auto win_rate = calcWinRate(20000);
     for (int i = 0; i < playerNum; i++) {
         if (i == active) out << " *";
         else out << "  ";
-        // 玩家名
-        out << std::left << std::setw(4) << players[i]->getName();
-        out << " (" << pos[i] << ")";
-        // 后手筹码
-        out << std::right << std::setw(5) << players[i]->getChips() << " BB:\t";
+        out << holdem::cli::padRight(players[i]->getName(), nameWidth);
+        out << " ("
+            << holdem::cli::padRight(
+                   holdem::cli::positionText(pos[i]), positionWidth)
+            << ") ";
+        out << holdem::cli::padLeft(std::to_string(players[i]->getChips()), 5)
+            << " 筹码:\t";
         for (int j = 0; j < 2; j++)
             out << hands[i][j].toString() << ' ';
-        // 总投入筹码
         out << "\t" << getPlayerCommited(i);
+        const std::string hand = holdem::handTypeDisplayText(
+            HandType<NumT>::evaluate(getHands(i)).displayData());
         if (ftag[i])
-            out << "\t(fold)\t" << HandType<NumT>::evaluate(getHands(i));
+            out << "\t已弃牌\t" << hand;
         else
-            out << "\t" << std::fixed << std::setprecision(2) << win_rate[i] << "%\t" << HandType<NumT>::evaluate(getHands(i));
+            out << "\t" << std::fixed << std::setprecision(2)
+                << win_rate[i] << "%\t" << hand;
         out << std::endl;
     }
     out << "================================================================" << std::endl;
@@ -944,24 +958,25 @@ void Game<NumT>::afterEnd() {
     if (!isEnd()) return;
 
     // 终端输出
-    std::cout << "\nGame Over! Final Results:" << std::endl;
+    std::cout << "\n本局结束！最终结果：" << std::endl;
     show();
     const RoundResult result = settleRound();
 
     for (size_t pi = 0; pi < result.pots.size(); pi++) {
         const auto& pot = result.pots[pi];
-        std::string potLabel = (pi == 0) ? "Main pot" : ("Side pot " + std::to_string(pi));
-        std::cout << potLabel << " (" << pot.amount << " chips) - ";
+        const std::string potLabel =
+            (pi == 0) ? "主池" : ("边池 " + std::to_string(pi));
+        std::cout << potLabel << "（" << pot.amount << " 筹码） - ";
         for (size_t i = 0; i < pot.awards.size(); i++) {
-            if (i > 0) std::cout << ", ";
+            if (i > 0) std::cout << "，";
             std::cout << players[pot.awards[i].playerIndex]->getName()
-                      << " won " << pot.awards[i].amount;
+                      << " 赢得 " << pot.awards[i].amount;
         }
         std::cout << std::endl;
     }
 
     if (result.humanToppedUp) {
-        std::cout << "Unfortunately, you lost all chips. Chips Topped up." << std::endl;
+        std::cout << "你的筹码已耗尽，已自动重新买入。" << std::endl;
     }
 }
 

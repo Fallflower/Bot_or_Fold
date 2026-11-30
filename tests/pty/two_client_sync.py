@@ -81,7 +81,7 @@ class Cli:
         return False
 
     def last_render(self):
-        parts = self.buf.split("== Bot or Fold Online ==")
+        parts = self.buf.split("== Bot or Fold 在线 ==")
         return parts[-1] if len(parts) > 1 else self.buf
 
     def send(self, text):
@@ -102,8 +102,8 @@ class Cli:
 
 
 def room_info(text):
-    m = re.search(r"Room:\s+(\d{4})\s+Phase:\s+(\w+)", text)
-    owner = re.search(r"Owner:\s+(.+?)\s+Mode:\s+(\w+)\s+Seats:\s+(\d+)\s+Chips:\s+(\d+)", text)
+    m = re.search(r"房间：\s*(\d{4})\s*阶段：(\S+)", text)
+    owner = re.search(r"房主：\s*(.+?)\s*模式：(\S+)\s*座位：(\d+)\s*筹码：(\d+)", text)
     if not m or not owner:
         return None
     return {
@@ -117,41 +117,41 @@ def room_info(text):
 
 
 def pot(text):
-    m = re.findall(r"Pot:\s+(\d+)", text)
+    m = re.findall(r"底池：\s*(\d+)", text)
     return int(m[-1]) if m else None
 
 
 def state(text):
-    m = re.findall(r"State:\s+(\w+)", text)
+    m = re.findall(r"阶段：\s*(\S+)", text)
     return m[-1] if m else None
 
 
 def board_block(text):
-    m = re.search(r"  Public:\s*\n(.*?)\n\s*State:", text, re.S)
+    m = re.search(r"  公共牌：\s*\n(.*?)\n\s*阶段：", text, re.S)
     return m.group(1) if m else None
 
 
 def is_action_menu(text):
-    return "Please Choose: {" in text
+    return "请选择：{" in text
 
 
 def is_waiting_menu(text):
-    return "Please Choose [" in text
+    return "请选择：[" in text
 
 
 def action_items(text):
     return [(m.group(1).strip(), m.group(2))
-            for m in re.finditer(r"=== (Fold|Check|Call[^\n]*|Raise|All-in[^\n]*)\s+\[(\d)\] ===", text)]
+            for m in re.finditer(r"=== (弃牌|看牌|跟注[^\n]*|加注|全下[^\n]*)\s+\[(\d)\] ===", text)]
 
 
 def submit_action_key(text, prefer_fold=False):
     items = action_items(text)
     if prefer_fold:
         for label, key in items:
-            if label.startswith("Fold"):
+            if label.startswith("弃牌"):
                 return key, label
     for label, key in items:
-        if label.startswith("Check") or label.startswith("Call"):
+        if label.startswith("看牌") or label.startswith("跟注"):
             return key, label
     if items:
         return items[0][1], items[0][0]
@@ -161,7 +161,7 @@ def submit_action_key(text, prefer_fold=False):
 def table_rows(text):
     """Return {name: (normalized_row, chips, committed)} for table player rows."""
     # Keep only the table block (before the action/wait menu or result).
-    start = text.find("  Public:")
+    start = text.find("  公共牌：")
     if start < 0:
         return {}
     tail = text[start:]
@@ -169,9 +169,9 @@ def table_rows(text):
     for line in tail.splitlines():
         if "(" not in line or ")" not in line or ":" not in line:
             continue
-        if "Room:" in line or "Seat " in line or "owner=" in line:
+        if "房间：" in line or "座位" in line or "owner=" in line:
             continue
-        m = re.match(r"^\s*[* ]\s*([A-Za-z0-9_ ]+?)\s+\(([^)]*)\)\s+(\d+)\s*:", line)
+        m = re.match(r"^\s*[* ]\s*([^()]+?)\s+\(([^)]*)\)\s+(\d+)\s*:", line)
         if not m:
             continue
         name = m.group(1).strip()
@@ -180,7 +180,7 @@ def table_rows(text):
         committed = int(committed_m.group(1)) if committed_m else None
         normalized = re.sub(r"\[[^\]]*\]", "[CARD]", line)
         normalized = re.sub(
-            r"\s+(High:|Pair:|Two Pair:|Trips:|Straight:|Flush:|Full House:|Quads:|Royal Flush).*$",
+            r"\s+(高牌|一对|两对|三条|顺子|同花|葫芦|四条|同花顺|皇家同花顺).*$",
             "", normalized)
         normalized = re.sub(r"\s+", " ", normalized).strip()
         rows[name] = (normalized, chips, committed)
@@ -189,13 +189,13 @@ def table_rows(text):
 
 def result_block(text):
     # 结果块以动态长度的 ==== 菜单边框结束，不能写死 26 个等号。
-    m = re.search(r"(Result hand #\d+.*?)(?:\n=+\s*|\Z)", text, re.S)
+    m = re.search(r"(第 \d+ 手结果：.*?)(?:\n=+\s*|\Z)", text, re.S)
     return re.sub(r"\s+", " ", m.group(1)).strip() if m else None
 
 
 def local_own_cards(text, name):
     """Extract card tokens for the named player's row in the table block."""
-    start = text.find("  Public:")
+    start = text.find("  公共牌：")
     if start < 0:
         return None
     for line in text[start:].splitlines():
@@ -230,7 +230,7 @@ def snapshot_compare(alice, bob, tag):
           f"{ta} vs {tb}" if ta != tb else "")
     aa = is_action_menu(ra)
     ab = is_action_menu(rb)
-    ended = "Hand ended." in ra and "Hand ended." in rb
+    ended = "本手结束。" in ra and "本手结束。" in rb
     if ended:
         check(f"{tag}: no action menu after hand end", not aa and not ab,
               f"alice={aa} bob={ab}")
@@ -257,11 +257,11 @@ def wait_for_consistent_menu(alice, bob, timeout=8):
         ra, rb = alice.last_render(), bob.last_render()
         if not ra or not rb:
             continue
-        ended = "Hand ended." in ra and "Hand ended." in rb and "Result hand #" in ra and "Result hand #" in rb
+        ended = "本手结束。" in ra and "本手结束。" in rb and "手结果：" in ra and "手结果：" in rb
         if ended:
             return "ended"
         if (is_action_menu(ra) != is_action_menu(rb)
-                and "State:" in ra and "State:" in rb
+                and "阶段：" in ra and "阶段：" in rb
                 and pot(ra) == pot(rb) and state(ra) == state(rb)):
             return "action"
     return None
@@ -293,15 +293,15 @@ def play_hand(alice, bob, hand_no, first_action_fold=False):
                   and len({len(line) for line in menu_rows}) == 1,
                   str([(len(line), line) for line in menu_rows]))
         check(f"hand{hand_no}: waiting client sees active player",
-              "is thinking..." in waiter.last_render(),
+              "正在思考..." in waiter.last_render(),
               waiter.last_render()[-600:])
         actor.send(key)
         rounds.append((actor.name, label, pot(text), state(text)))
         actions += 1
         time.sleep(0.2)
     check(f"hand{hand_no}: completed",
-          "Hand ended." in alice.last_render()
-          and "Hand ended." in bob.last_render(),
+          "本手结束。" in alice.last_render()
+          and "本手结束。" in bob.last_render(),
           f"actions={actions}")
     return rounds, actions
 
@@ -344,39 +344,39 @@ def main():
     try:
         # ---- 9 人房创建、加入、入座、准备、开局 ----
         alice = Cli("Alice")
-        alice.wait(r"Please Choose \[")
+        alice.wait(r"请选择：\[")
         alice.send("1")
-        alice.wait(r"Seats \(2-9, default 2\):")
-        alice.send("9\r")
-        alice.wait(r"Please Choose:")
+        alice.wait(r"请选择：")
         alice.send("1")
-        alice.wait(r"Starting chips")
+        alice.wait(r"初始筹码")
         alice.send("\r")
-        alice.wait(r"Please Choose:")
+        alice.wait(r"请选择：")
         alice.send("1")
-        room_match = alice.wait(r"Room:\s+(\d{4})")
+        alice.wait(r"房间座位数（2-9，默认 2）：")
+        alice.send("9\r")
+        room_match = alice.wait(r"房间：\s*(\d{4})")
         code = room_match.group(1)
         check("create 9-seat room", code is not None, f"code={code}")
 
-        alice.wait(r"Please Choose \[")
+        alice.wait(r"请选择：\[")
         alice.send("1")
-        alice.wait(r"Seat \(0-8\):")
+        alice.wait(r"座位（0-8）：")
         alice.send("0\r")
-        alice.wait(r"Please Choose \[")
+        alice.wait(r"请选择：\[")
         alice.send("3")
 
         bob = Cli("Bob", room=code)
-        bob.wait(r"Room:")
-        bob.wait(r"Please Choose \[")
+        bob.wait(r"房间：")
+        bob.wait(r"请选择：\[")
         bob.send("1")
-        bob.wait(r"Seat \(0-8\):")
+        bob.wait(r"座位（0-8）：")
         bob.send("1\r")
-        bob.wait(r"Please Choose \[")
+        bob.wait(r"请选择：\[")
         bob.send("3")
 
         ready = alice.wait_until(
-            lambda: "Start game" in alice.last_render()
-            and re.search(r"^\s*1\s+Bob\s+yes", alice.last_render(), re.M),
+            lambda: "开始游戏" in alice.last_render()
+            and re.search(r"^\s*1\s+Bob\b.*是", alice.last_render(), re.M),
             10)
         check("both players ready visible to owner", ready,
               alice.last_render()[-800:])
@@ -384,16 +384,16 @@ def main():
 
         started = wait_both(
             alice, bob,
-            lambda: "State:" in alice.last_render()
-            and "State:" in bob.last_render()
+            lambda: "阶段：" in alice.last_render()
+            and "阶段：" in bob.last_render()
             and (is_action_menu(alice.last_render())
                  or is_action_menu(bob.last_render())), 10)
         check("game started and exactly one action menu", started)
         ra, rb = snapshot_compare(alice, bob, "preflop/start")
         ia = room_info(ra)
         check("9-seat room empty seats shown", ia and ia["seats"] == 9 and
-              "Empty seats: 2 3 4 5 6 7 8" in ra and
-              "Empty seats: 2 3 4 5 6 7 8" in rb,
+              "空座： 2 3 4 5 6 7 8" in ra and
+              "空座： 2 3 4 5 6 7 8" in rb,
               f"{ra[-900:]}")
         alice_own = local_own_cards(ra, "Alice")
         bob_own = local_own_cards(rb, "Bob")
@@ -411,18 +411,18 @@ def main():
         check("hand1 action count >= 8", count1 >= 8, f"actions={count1}")
         check("hand1 result arrived", wait_both(
             alice, bob,
-            lambda: "Result hand #1" in alice.last_render()
-            and "Result hand #1" in bob.last_render(), 5))
+            lambda: "第 1 手结果：" in alice.last_render()
+            and "第 1 手结果：" in bob.last_render(), 5))
         ra, rb = snapshot_compare(alice, bob, "hand1/end")
-        check("hand1 street end", state(ra) == "end" and state(rb) == "end",
+        check("hand1 street end", state(ra) == "结算" and state(rb) == "结算",
               f"{state(ra)}/{state(rb)}")
         check("hand1 result blocks available",
               result_block(ra) is not None and result_block(rb) is not None,
               f"{result_block(ra)} vs {result_block(rb)}")
         check("hand1 result blocks match", result_block(ra) == result_block(rb),
               f"{result_block(ra)} vs {result_block(rb)}")
-        check("hand1 room phase settled", room_info(ra)["phase"] == "settled" and
-              room_info(rb)["phase"] == "settled",
+        check("hand1 room phase settled", room_info(ra)["phase"] == "已结算" and
+              room_info(rb)["phase"] == "已结算",
               f"{room_info(ra)} {room_info(rb)}")
         # 全员未弃牌，摊牌后双方都能看到双方底牌。
         check("hand1 showdown reveals both players (Alice view)",
@@ -437,27 +437,27 @@ def main():
         alice.send("2")
         started2 = wait_both(
             alice, bob,
-            lambda: "State:" in alice.last_render()
-            and "State:" in bob.last_render()
+            lambda: "阶段：" in alice.last_render()
+            and "阶段：" in bob.last_render()
             and (is_action_menu(alice.last_render())
                  or is_action_menu(bob.last_render())), 10)
         check("hand2 started", started2)
         actor, waiter = (alice, bob) if is_action_menu(alice.last_render()) else (bob, alice)
         text = actor.last_render()
         items = action_items(text)
-        check("hand2 fold option available", any(l.startswith("Fold") for l, _ in items),
+        check("hand2 fold option available", any(l.startswith("弃牌") for l, _ in items),
               f"items={items}")
         key, label = submit_action_key(text, prefer_fold=True)
         actor.send(key)
         time.sleep(0.5)
         check("hand2 fold ended hand", wait_both(
             actor, waiter,
-            lambda: "Hand ended." in actor.last_render()
-            and "Hand ended." in waiter.last_render(), 5))
+            lambda: "本手结束。" in actor.last_render()
+            and "本手结束。" in waiter.last_render(), 5))
         check("hand2 result arrived", wait_both(
             actor, waiter,
-            lambda: "Result hand #2" in actor.last_render()
-            and "Result hand #2" in waiter.last_render(), 5))
+            lambda: "第 2 手结果：" in actor.last_render()
+            and "第 2 手结果：" in waiter.last_render(), 5))
         ra, rb = actor.last_render(), waiter.last_render()
         folded_own = local_own_cards(ra, actor.name)
         folded_seen_by_other = local_own_cards(rb, actor.name)
@@ -483,17 +483,17 @@ def main():
         bob.send("q")
         check("quit prompts confirmation",
               bob.wait_until(
-                  lambda: "Quit? [y/N]:" in bob.last_render(), 3))
+                  lambda: "退出？[y/N]：" in bob.last_render(), 3))
         bob.send("n")
         check("quit can be cancelled",
               bob.wait_until(
                   lambda: is_waiting_menu(bob.last_render())
-                  and "Quit? [y/N]:" not in bob.last_render(), 3))
+                  and "退出？[y/N]：" not in bob.last_render(), 3))
 
         # ---- Bob 退出，Alice 应看到连接状态变化 ----
         bob.close()
         disconnected = alice.wait_until(
-            lambda: re.search(r"^\s*1\s+Bob\s+yes\s+no", alice.last_render(), re.M), 5)
+            lambda: re.search(r"^\s*1\s+Bob\b.*是\s+否", alice.last_render(), re.M), 5)
         check("owner sees Bob disconnected", disconnected,
               alice.last_render()[-900:])
 

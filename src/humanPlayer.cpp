@@ -1,35 +1,67 @@
 #include "humanPlayer.h"
 #include "assistant.h"
+#include "cliText.h"
+
+#include <algorithm>
+#include <cctype>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
 
 template<typename NumT>
 ACTION HumanPlayer<NumT>::makeAction(const gameInfo<NumT>& info, int &betAmount)
 {
-    // 根据legalActions动态生成菜单
-    std::cout << "==========================" << std::endl;
-    char i = '1';
+    std::vector<std::pair<std::string, char>> items;
+    char key = '1';
     for (auto act : info.legalActions) {
         switch (act) {
         case FOLD:
-            std::cout << "=== Fold           [" << i << "] ===" << std::endl; break;
+            items.emplace_back("弃牌", key++);
+            break;
         case CALL:
-            if (info.chipsToCall > 0) std::cout << "=== Call  " << std::right << std::setw(6) << info.chipsToCall << "   [" << i << "] ===" << std::endl;
-            else std::cout << "=== Check          [" << i << "] ===" << std::endl;
+            if (info.chipsToCall > 0) {
+                items.emplace_back(
+                    "跟注 " + std::to_string(info.chipsToCall), key++);
+            } else {
+                items.emplace_back("看牌", key++);
+            }
             break;
         case RAISE:
-            std::cout << "=== Raise          [" << i << "] ===" << std::endl; break;
+            items.emplace_back("加注", key++);
+            break;
         }
-        i++;
     }
-    std::cout << "=== QUIT         [Esc] ===" << std::endl;
-    std::cout << "==========================" << std::endl;
+    items.emplace_back("退出", 'q');
 
-    // 构建选择字符串
+    std::size_t labelWidth = 0;
+    for (const auto& item : items) {
+        labelWidth = std::max(
+            labelWidth, holdem::cli::displayWidth(item.first));
+    }
+    labelWidth += 2;
+    constexpr std::size_t keyWidth = 5;
+    const std::size_t borderWidth = 4 + labelWidth + keyWidth + 4;
+    const std::string border(borderWidth, '=');
+
+    std::cout << border << std::endl;
+    for (const auto& item : items) {
+        std::cout << "=== "
+                  << holdem::cli::padRight(item.first, labelWidth)
+                  << holdem::cli::padLeft(
+                         std::string("[") + item.second + "]",
+                         keyWidth)
+                  << " ===" << std::endl;
+    }
+    std::cout << border << std::endl;
+
     std::string choices;
-    for (char j = '1'; j < i; j++) choices += j;
-    choices += "\x1b";
+    for (char j = '1'; j < key; j++) choices += j;
+    choices += "q\x1b";
 
-    int k = Choice("Please Choose: ", choices.c_str());
-    if (k == '\x1b') exit(0);
+    int k = Choice("请选择：", choices.c_str());
+    if (k == '\x1b' || std::tolower(k) == 'q') exit(0);
+    if (k < '1' || k >= key) exit(0);
 
     int idx = k - '1';
 
@@ -39,7 +71,7 @@ ACTION HumanPlayer<NumT>::makeAction(const gameInfo<NumT>& info, int &betAmount)
     case CALL:
         return CALL;
     case RAISE: {
-        std::cout << "Bet Amount: " << std::flush;
+        std::cout << "加注额：" << std::flush;
         std::cin >> betAmount;
         return RAISE;
     }

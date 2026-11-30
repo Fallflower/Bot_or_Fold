@@ -1,4 +1,5 @@
 #include "tableText.h"
+#include "cliText.h"
 
 #include <cassert>
 #include <sstream>
@@ -61,21 +62,26 @@ bool contains(const std::string& text, const std::string& needle) {
 } // namespace
 
 int main() {
+    assert(holdem::cli::displayWidth("中文") == 4);
+    assert(holdem::cli::padRight("中文", 6) == "中文  ");
+    assert(holdem::cli::padLeft("7", 2) == " 7");
+    assert(holdem::cli::positionText(" S B ") == "小盲");
+
     const TableSnapshot table = makeTable();
     std::ostringstream output;
     printTableSnapshot(output, table);
     const std::string text = output.str();
 
-    assert(contains(text, "Public:"));
-    assert(contains(text, "State:  flop"));
-    assert(contains(text, "Pot:  12"));
-    assert(contains(text, "Main:"));
-    assert(contains(text, "Side#1:"));
+    assert(contains(text, "公共牌："));
+    assert(contains(text, "阶段：  翻牌"));
+    assert(contains(text, "底池：  12"));
+    assert(contains(text, "主池："));
+    assert(contains(text, "边池1："));
     assert(contains(text, "Alice"));
     assert(contains(text, "Bob"));
     assert(contains(text, "[ ??]"));
-    assert(contains(text, "Bob is thinking..."));
-    assert(!contains(text, "Your handType is:"));
+    assert(contains(text, "Bob 正在思考..."));
+    assert(!contains(text, "你的牌型："));
 
     // 本地视角显示自己的牌型。
     TableSnapshot ownView = table;
@@ -85,7 +91,7 @@ int main() {
     std::ostringstream ownOutput;
     printTableSnapshot(ownOutput, ownView);
     assert(contains(ownOutput.str(),
-                    "Your handType is: Pair: A (kicker K)"));
+                    "你的牌型：一对 A（踢脚 K）"));
 
     // 摊牌后显示 Hand ended，隐藏牌由快照决定。
     TableSnapshot ended = table;
@@ -100,22 +106,22 @@ int main() {
     std::ostringstream endedOutput;
     printTableSnapshot(endedOutput, ended);
     const std::string endedText = endedOutput.str();
-    assert(contains(endedText, "Hand ended."));
-    assert(contains(endedText, "High: J"));
+    assert(contains(endedText, "本手结束。"));
+    assert(contains(endedText, "高牌 J"));
 
     // 牌型文本与 HandType::to_string 保持一致。
     assert(handTypeDisplayText(
                HandTypeDisplayData{HIGH_CARD, {12}, -1, false})
-           == "High: A");
+           == "高牌 A");
     assert(handTypeDisplayText(
                HandTypeDisplayData{TWO_PAIR, {12, 11}, 10, false})
-           == "Two Pair: A K (kicker Q)");
+           == "两对 A K（踢脚 Q）");
     assert(handTypeDisplayText(
                HandTypeDisplayData{FULL_HOUSE, {12, 11}, -1, false})
-           == "Full House: A over K");
+           == "葫芦 A 带 K");
     assert(handTypeDisplayText(
                HandTypeDisplayData{STRAIGHT_FLUSH, {12}, -1, true})
-           == "Royal Flush");
+           == "皇家同花顺");
 
     return 0;
 }
