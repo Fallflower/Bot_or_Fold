@@ -1,4 +1,5 @@
 #include "eui_neo.h"
+#include "core/render/text.h"
 #include "gameController.h"
 #include "gui/localHost.h"
 #include "guiPresentation.h"
@@ -803,6 +804,17 @@ std::string verticalWord(const std::string& word) {
         result.push_back(ch);
     }
     return result;
+}
+
+// 座位卡空间很紧，中文/长英文标签不能依靠固定字号硬塞。
+// 先用当前字号测量，再按可用宽度缩小，保证不越出信息框。
+float fitTextFont(const std::string& text, float maxWidth,
+                  float desired, float minimum) {
+    if (text.empty() || maxWidth <= 0.0f) return desired;
+    const float measured = core::TextPrimitive::measureTextWidth(
+        text, {}, desired, 400);
+    if (measured <= maxWidth || measured <= 0.0f) return desired;
+    return std::max(minimum, desired * maxWidth / measured);
 }
 
 bool hasAction(const DecisionRequest& decision, ACTION action) {
@@ -2204,17 +2216,21 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
 
             const float infoX = width * table_layout::kPlayerInfoXRatio;
             const float infoWidth = width * table_layout::kPlayerInfoWidthRatio;
-            const float nameFont = std::clamp(
-                width * table_layout::kPlayerNameFontRatio,
-                table_layout::kPlayerNameFontMin,
-                table_layout::kPlayerNameFontMax);
+            const float nameFont = fitTextFont(
+                player.name, infoWidth,
+                std::clamp(width * table_layout::kPlayerNameFontRatio,
+                           table_layout::kPlayerNameFontMin,
+                           table_layout::kPlayerNameFontMax),
+                table_layout::kPlayerNameFontMin);
             const float detailFont = std::clamp(
                 width * table_layout::kPlayerDetailFontRatio,
                 table_layout::kPlayerDetailFontMin,
                 table_layout::kPlayerDetailFontMax);
             std::string positionLabel = "Pos  " + compactPosition(player.position);
             std::string stackLabel = "Stack  " + std::to_string(player.chips);
-            std::string committedLabel = "Committed " + std::to_string(player.committed);
+            // "Committed" 在窄座位卡中必然越界；使用更短的 "Bet"，
+            // 同时下方仍会按实际测量宽度做二次缩放。
+            std::string committedLabel = "Bet  " + std::to_string(player.committed);
             eui::Color stackColor = player.active ? kGold : kMuted;
             eui::Color committedColor = kGold;
             if (roomSeat != nullptr) {
@@ -2250,8 +2266,11 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                     infoX, height * table_layout::kPlayerPositionYRatio)
                 .size(infoWidth, height * table_layout::kPlayerPositionHeightRatio)
                 .text(positionLabel)
-                .fontSize(detailFont)
-                .lineHeight(detailFont + table_layout::kPlayerFontLineHeightExtra)
+                .fontSize(fitTextFont(positionLabel, infoWidth, detailFont,
+                                      table_layout::kPlayerDetailFontMin))
+                .lineHeight(fitTextFont(positionLabel, infoWidth, detailFont,
+                                        table_layout::kPlayerDetailFontMin)
+                            + table_layout::kPlayerFontLineHeightExtra)
                 .color(roomSeat != nullptr && !roomEmpty
                     ? (roomSeat->sittingOut ? kMuted
                        : (roomSeat->ready ? kGreenHover
@@ -2263,8 +2282,11 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                     infoX, height * table_layout::kPlayerStackYRatio)
                 .size(infoWidth, height * table_layout::kPlayerStackHeightRatio)
                 .text(stackLabel)
-                .fontSize(detailFont)
-                .lineHeight(detailFont + table_layout::kPlayerFontLineHeightExtra)
+                .fontSize(fitTextFont(stackLabel, infoWidth, detailFont,
+                                      table_layout::kPlayerDetailFontMin))
+                .lineHeight(fitTextFont(stackLabel, infoWidth, detailFont,
+                                        table_layout::kPlayerDetailFontMin)
+                            + table_layout::kPlayerFontLineHeightExtra)
                 .color(stackColor)
                 .transition(motion::kSeatHighlightDuration, core::Ease::OutCubic)
                 .animate(core::AnimProperty::TextColor)
@@ -2286,8 +2308,11 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                     infoX, height * table_layout::kPlayerCommittedYRatio)
                 .size(infoWidth, height * table_layout::kPlayerCommittedHeightRatio)
                 .text(committedLabel)
-                .fontSize(detailFont)
-                .lineHeight(detailFont + table_layout::kPlayerFontLineHeightExtra)
+                .fontSize(fitTextFont(committedLabel, infoWidth, detailFont,
+                                      table_layout::kPlayerDetailFontMin))
+                .lineHeight(fitTextFont(committedLabel, infoWidth, detailFont,
+                                        table_layout::kPlayerDetailFontMin)
+                            + table_layout::kPlayerFontLineHeightExtra)
                 .color(committedColor)
                 .verticalAlign(eui::VerticalAlign::Center).build();
             ui.rect(id + ".action.bg").position(
