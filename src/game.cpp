@@ -656,7 +656,12 @@ void Game<NumT>::applyAction(const ActionCommand& command) {
         break;
     }
 
-    raiseRights[actidx] = false;
+    // 若本次动作刚好收街，checkState() 已为下一条街重置所有加注权；
+    // 这里再清一次会把“上一街最后行动者”的新街加注权错误关闭。
+    // 只在仍处于同一街时清理行动者的加注权。
+    if (stateCode == sc) {
+        raiseRights[actidx] = false;
+    }
     // 最后记录操作历史，确保记录到准确的信息
     players[actidx]->addActionHistory(actInfo{actidx, sc, action, betAmount});
     if (g_log) {

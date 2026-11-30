@@ -220,6 +220,35 @@ int main() {
         assert(rejected);
     }
 
+    // 上一街最后行动者（例如 BB 收街 check）在下一条街仍应保留
+    // 加注权；不能因为 checkState() 重置后又清一次而变成只能 CALL。
+    {
+        TableRules rules;
+        rules.initialChips = 200;
+        std::vector<SeatSpec> seats = {
+            {"A", 200, SeatKind::RemoteHuman},
+            {"B", 200, SeatKind::RemoteHuman},
+            {"C", 200, SeatKind::RemoteHuman},
+        };
+        Game<CARDNUM> raiseRightsGame(rules, seats, 0, 0x51B5ULL, -1);
+        while (!raiseRightsGame.isEnd()
+               && raiseRightsGame.snapshot().stateCode < 1) {
+            const int seat = raiseRightsGame.snapshot().activePlayerIndex;
+            raiseRightsGame.submitActionForSeat(seat, {CALL, 0});
+        }
+        assert(raiseRightsGame.snapshot().stateCode == 1);
+        const int frontSeat =
+            raiseRightsGame.snapshot().activePlayerIndex;
+        raiseRightsGame.submitActionForSeat(frontSeat, {CALL, 0});
+        const DecisionRequest heroDecision =
+            raiseRightsGame.decisionRequest();
+        assert(heroDecision.playerIndex != frontSeat);
+        assert(std::find(heroDecision.legalActions.begin(),
+                         heroDecision.legalActions.end(), RAISE)
+               != heroDecision.legalActions.end());
+        assert(heroDecision.minRaise > 0);
+    }
+
     Position botFirstPosition(2, 1);
     Game<CARDNUM> botFirstGame(
         botFirstPosition, 200, HumanPlayer<CARDNUM>("Human", 200), 0);
