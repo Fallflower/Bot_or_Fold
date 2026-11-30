@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 template<typename NumT>
 void runGame(Position& pos, int chips, const std::string& name, int hppi) {
@@ -31,7 +32,7 @@ void runGame(Position& pos, int chips, const std::string& name, int hppi) {
 
             ifContinueMenu();
             int k = 0;
-            k = Choice("请选择：", "12\x1b");
+            k = Choice(holdem::cli::tr("Please Choose: ", "请选择：").c_str(), "12\x1b");
             switch (k)
             {
             case '1':
@@ -65,6 +66,8 @@ bool parseStrictInt(const char* text, int& value) {
 }
 
 int main(int argc, char* argv[]) {
+    holdem::cli::applyLanguageOption(
+        holdem::cli::languageOptionFromArgs(argc, argv));
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         if (argument == "--connect" || argument == "--help"
@@ -75,38 +78,52 @@ int main(int argc, char* argv[]) {
 
     setConsoleToUTF8();
 
-    std::string name = (argc > 1) ? argv[1] : "";
+    std::vector<std::string> positional;
+    for (int i = 1; i < argc; ++i) {
+        const std::string argument = argv[i];
+        if (argument == "--lang") {
+            ++i;
+            continue;
+        }
+        if (argument.rfind("--lang=", 0) == 0) continue;
+        positional.push_back(argument);
+    }
+    const auto positionalAt = [&](std::size_t index) -> const char* {
+        return index < positional.size() ? positional[index].c_str() : nullptr;
+    };
+
+    std::string name = positionalAt(0) != nullptr ? positionalAt(0) : "";
     int pn = 0;
     int chips = 0;
     int hppi = -1;
     int mode = 0;
-    if (argc > 2 && !parseStrictInt(argv[2], pn)) {
+    if (positional.size() > 1 && !parseStrictInt(positionalAt(1), pn)) {
         std::cerr << "玩家人数无效。\n";
         return 2;
     }
-    if (argc > 3 && !parseStrictInt(argv[3], chips)) {
+    if (positional.size() > 2 && !parseStrictInt(positionalAt(2), chips)) {
         std::cerr << "初始筹码无效。\n";
         return 2;
     }
-    if (argc > 4 && !parseStrictInt(argv[4], hppi)) {
+    if (positional.size() > 3 && !parseStrictInt(positionalAt(3), hppi)) {
         std::cerr << "人类玩家位置无效。\n";
         return 2;
     }
-    if (argc > 5 && !parseStrictInt(argv[5], mode)) {
+    if (positional.size() > 4 && !parseStrictInt(positionalAt(4), mode)) {
         std::cerr << "游戏模式无效。\n";
         return 2;
     }
 
     if (name.empty()) {
-        std::cout << " 玩家名称：" << std::flush;
+        std::cout << holdem::cli::tr(" Player Name:", " 玩家名称：") << std::flush;
         std::cin >> name;
     }
     if (!pn) {
-        std::cout << " 玩家人数：" << std::flush;
+        std::cout << holdem::cli::tr(" Players Num:", " 玩家人数：") << std::flush;
         std::cin >> pn;
     }
     if (!chips) {
-        std::cout << " 初始筹码：" << std::flush;
+        std::cout << holdem::cli::tr(" Initial Chips:", " 初始筹码：") << std::flush;
         std::cin >> chips;
     }
     if (pn < 2 || pn > 23) {
@@ -125,7 +142,7 @@ int main(int argc, char* argv[]) {
     if (!mode) {
         showGameModeMenu();
         int k;
-        k = Choice("请选择：", "12\x1b");
+        k = Choice(holdem::cli::tr("Please Choose: ", "请选择：").c_str(), "12\x1b");
         switch (k)
         {
         case '1': mode = 1; break;

@@ -26,6 +26,11 @@ public class MainActivity extends com.sudoevolve.euineo.MainActivity {
         runOnUiThread(this::applyPresentationOrientation);
     }
 
+    public String systemLanguage() {
+        String language = java.util.Locale.getDefault().getLanguage();
+        return language == null ? "" : language;
+    }
+
     public void requestGamePresentation(boolean game) {
         gamePresentation = game;
         runOnUiThread(() -> {

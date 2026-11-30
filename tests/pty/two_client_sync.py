@@ -39,7 +39,7 @@ def check(name, ok, detail=""):
 class Cli:
     def __init__(self, name, room=None):
         args = ["--connect", f"127.0.0.1:{PORT}", "--name", name,
-                "--plain", "--no-color"]
+                "--plain", "--no-color", "--lang", "zh"]
         if room:
             args += ["--room", room]
         self.name = name

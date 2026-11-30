@@ -57,7 +57,7 @@ inline void setConsoleToUTF8() {
 
 inline void showPositionMenu(const Position& pos)
 {
-    std::cout << "=== 选择你的位置 ==========" << std::endl;
+    std::cout << holdem::cli::tr("=== Select Position ======", "=== 选择你的位置 ==========") << std::endl;
     for (int i = 0; i < pos.getPlayerNum(); i++) {
         std::cout << "=== "
                   << holdem::cli::padRight(
@@ -68,17 +68,17 @@ inline void showPositionMenu(const Position& pos)
 }
 
 inline void showGameModeMenu() {
-    std::cout << "=== 选择游戏模式 =========" << std::endl;
-    std::cout << "=== 标准德州      [1] ===" << std::endl;
-    std::cout << "=== 短牌          [2] ===" << std::endl;
-    std::cout << "=== 退出        [Esc] ===" << std::endl;
+    std::cout << holdem::cli::tr("=== Select Game Mode =====", "=== 选择游戏模式 =========") << std::endl;
+    std::cout << holdem::cli::tr("=== Standard    [1] ===", "=== 标准德州      [1] ===") << std::endl;
+    std::cout << holdem::cli::tr("=== Short Deck  [2] ===", "=== 短牌          [2] ===") << std::endl;
+    std::cout << holdem::cli::tr("=== QUIT         [Esc] ===", "=== 退出        [Esc] ===") << std::endl;
     std::cout << "==========================" << std::endl;
 }
 
 inline void ifContinueMenu() {
-    std::cout << "======= 再来一轮？ =======" << std::endl;
-    std::cout << "=== 继续          [1] ===" << std::endl;
-    std::cout << "=== 退出    [Esc]/[2] ===" << std::endl;
+    std::cout << holdem::cli::tr("======= Next round? ======", "======= 再来一轮？ =======") << std::endl;
+    std::cout << holdem::cli::tr("=== Yeees          [1] ===", "=== 继续          [1] ===") << std::endl;
+    std::cout << holdem::cli::tr("=== Noooo    [Esc]/[2] ===", "=== 退出    [Esc]/[2] ===") << std::endl;
     std::cout << "==========================" << std::endl;
 }
 

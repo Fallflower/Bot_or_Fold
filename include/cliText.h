@@ -7,12 +7,97 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstdlib>
 #include <cstdint>
+#include <string_view>
+#include <clocale>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace holdem::cli {
+
+// CLI 默认保持中文（现有回归测试依赖）；入口可依据系统语言或 --lang 覆盖。
+inline bool g_chineseLanguage = true;
+
+inline void setChineseLanguage(bool chinese) {
+    g_chineseLanguage = chinese;
+}
+
+inline bool chineseLanguage() {
+    return g_chineseLanguage;
+}
+
+inline std::string tr(const std::string& english, const std::string& chinese) {
+    return g_chineseLanguage ? chinese : english;
+}
+
+inline bool systemPrefersChinese();
+
+inline std::string languageOptionFromArgs(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view argument(argv[i]);
+        if (argument == "--lang" && i + 1 < argc) {
+            return argv[i + 1];
+        }
+        if (argument.rfind("--lang=", 0) == 0) {
+            return std::string(argument.substr(7));
+        }
+    }
+    return "auto";
+}
+
+inline void applyLanguageOption(const std::string& option) {
+    std::string value = option;
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char ch) {
+                       return static_cast<char>(std::tolower(ch));
+                   });
+    if (value == "zh" || value == "zh-cn" || value == "chinese") {
+        setChineseLanguage(true);
+        return;
+    }
+    if (value == "en" || value == "english") {
+        setChineseLanguage(false);
+        return;
+    }
+    // auto/空值：HOLDEM_LANG 优先，否则跟随系统。
+    if (const char* env = std::getenv("HOLDEM_LANG")) {
+        const std::string envValue(env);
+        if (!envValue.empty() && envValue != "auto") {
+            applyLanguageOption(envValue);
+            return;
+        }
+    }
+    setChineseLanguage(systemPrefersChinese());
+}
+
+inline bool systemPrefersChinese() {
+    for (const char* key : {"LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"}) {
+        const char* value = std::getenv(key);
+        if (value == nullptr || *value == '\0') continue;
+        std::string language(value);
+        std::transform(language.begin(), language.end(), language.begin(),
+                       [](unsigned char ch) {
+                           return static_cast<char>(std::tolower(ch));
+                       });
+        if (language.rfind("zh", 0) == 0
+            || language.find("chinese") != std::string::npos) {
+            return true;
+        }
+        if (language.rfind("c", 0) == 0
+            || language.rfind("posix", 0) == 0
+            || language.rfind("en", 0) == 0) {
+            return false;
+        }
+    }
+    if (const char* name = std::setlocale(LC_ALL, nullptr)) {
+        const std::string localeName(name);
+        return localeName.find("zh") != std::string::npos
+            || localeName.find("Chinese") != std::string::npos;
+    }
+    return false;
+}
 
 // UTF-8 终端显示宽度：CJK/全角字符占 2 列，ASCII 占 1 列。
 // ANSI 颜色序列不占宽度，也不能参与 std::setw 的字节数计算。

@@ -85,10 +85,11 @@ Android 目标通过 `holdem_client` 链接在线模式的 `RemoteSession`；不
 
 GNU/Linux、Windows、macOS 与 Android 的设置页顶部都有 `Language / 语言` 切换：
 
-- `English`：默认英文界面；
-- `中文`：中文界面。
+- 首次启动自动跟随系统语言（中文系统显示中文，其他系统显示英文）；
+- `English` / `中文` 可随时切换；
+- 选择会保存到运行目录的 `holdem_settings.txt`，下次启动自动恢复。
 
-选择会保存到运行目录的 `holdem_settings.txt`，下次启动自动恢复。
+CLI 使用 `--lang auto|en|zh` 选择语言；未指定时同样跟随 `LANG`/`LC_ALL` 等系统设置。
 
 ## 局域网热点宿主
 

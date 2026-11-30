@@ -270,24 +270,37 @@ void loadLanguage() {
     static bool loaded = false;
     if (loaded) return;
     loaded = true;
+
+    bool explicitLanguage = false;
     if (const char* value = std::getenv("BOT_OR_FOLD_LANG")) {
         const std::string lang(value);
         if (lang == "zh" || lang == "zh-CN" || lang == "chinese") {
             state.chinese = true;
+            explicitLanguage = true;
         } else if (lang == "en" || lang == "english") {
             state.chinese = false;
+            explicitLanguage = true;
         }
     }
-    std::ifstream in(settingsFilePath());
-    if (!in) return;
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line == "language=zh" || line == "language=zh-CN") {
-            state.chinese = true;
-        } else if (line == "language=en") {
-            state.chinese = false;
+
+    if (!explicitLanguage) {
+        std::ifstream in(settingsFilePath());
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line == "language=zh" || line == "language=zh-CN") {
+                state.chinese = true;
+                explicitLanguage = true;
+            } else if (line == "language=en") {
+                state.chinese = false;
+                explicitLanguage = true;
+            }
         }
+    }
+
+    if (!explicitLanguage) {
+        const std::string language = holdem::gui::systemLanguageCode();
+        state.chinese = language.rfind("zh", 0) == 0;
     }
 }
 
