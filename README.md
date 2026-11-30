@@ -125,7 +125,7 @@ cmake --build build --target run_demo
 scripts/run_local_match.sh --port 7777
 ```
 
-三个 GUI 的设置页会预填 Online、服务器地址和玩家名（Alice/Bob/Carol），
+三个 GUI 的设置页会预填在线模式、服务器地址和玩家名（Alice/Bob/Carol），
 CLI 以 Dave 启动并打开在独立终端中。任选一个客户端创建房间，其余客户端
 输入房号加入即可。每次运行的日志、HandHistory 和 GUI 会话文件都存放在
 独立临时目录，不会互相覆盖；`Ctrl+C` 会统一关闭服务端和客户端。
