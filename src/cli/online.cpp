@@ -37,6 +37,7 @@ constexpr int kMenuRefresh = -2;
 constexpr int kMenuQuit = -3;
 constexpr int kMenuSent = -4;
 
+
 struct OnlineOptions {
     std::string host;
     std::uint16_t port = 7777;
@@ -454,6 +455,16 @@ int readKey() {
 #endif
 }
 
+// 菜单只读一个键；用户按键后再按回车时，回车会留在输入队列。
+// 只在确实有待读换行时消费它，避免误把后续“默认值回车”吃掉。
+void consumeMenuNewline() {
+    if (!keyAvailable()) return;
+    const int next = std::cin.peek();
+    if (next == '\r' || next == '\n') {
+        std::cin.get();
+    }
+}
+
 struct MenuEntry {
     char key = 0;
     std::string label;
@@ -571,6 +582,7 @@ int waitMenu(const std::vector<MenuEntry>& entries,
             for (const MenuEntry& entry : entries) {
                 if (lowered == entry.key) {
                     finishTimer();
+                    consumeMenuNewline();
                     return entry.key;
                 }
             }
@@ -593,7 +605,9 @@ bool readLine(const std::string& prompt, std::string& value) {
 int choiceSubmenu(const std::vector<MenuEntry>& entries,
                   const char* options) {
     printMenuEntries(entries, false, false, "返回", "[Esc]");
-    return Choice("请选择：", options);
+    const int key = Choice("请选择：", options);
+    if (key != 27) consumeMenuNewline();
+    return key;
 }
 
 void createRoomFlow(client::RemoteSession& session) {
