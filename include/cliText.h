@@ -117,16 +117,26 @@ inline std::string trim(std::string value) {
     return value;
 }
 
-inline std::string actionText(ACTION action) {
-    switch (action) {
-    case FOLD: return "弃牌";
-    case CALL: return "跟注";
-    case RAISE: return "加注";
+inline std::string actionText(ACTION action, bool chinese = true) {
+    if (chinese) {
+        switch (action) {
+        case FOLD: return "弃牌";
+        case CALL: return "跟注";
+        case RAISE: return "加注";
+        }
+        return "未知";
     }
-    return "未知";
+    switch (action) {
+    case FOLD: return "Fold";
+    case CALL: return "Call";
+    case RAISE: return "Raise";
+    }
+    return "Unknown";
 }
 
-inline std::string streetText(const std::string& street) {
+inline std::string streetText(const std::string& street,
+                              bool chinese = true) {
+    if (!chinese) return street;
     if (street == "preflop") return "翻前";
     if (street == "flop") return "翻牌";
     if (street == "turn") return "转牌";
@@ -135,7 +145,8 @@ inline std::string streetText(const std::string& street) {
     return street;
 }
 
-inline std::string positionText(const std::string& position) {
+inline std::string positionText(const std::string& position,
+                                bool chinese = true) {
     std::string value;
     value.reserve(position.size());
     for (char ch : position) {
@@ -143,6 +154,7 @@ inline std::string positionText(const std::string& position) {
             value.push_back(ch);
         }
     }
+    if (!chinese) return value.empty() ? trim(position) : value;
     if (value == "SB") return "小盲";
     if (value == "BB") return "大盲";
     if (value == "D") return "庄家";
@@ -159,12 +171,35 @@ inline std::string rankText(int rank) {
     return num2str(static_cast<CARDNUM>(rank));
 }
 
-inline std::string handTypeText(const HandTypeDisplayData& data) {
+inline std::string handTypeText(const HandTypeDisplayData& data,
+                                bool chinese = true) {
     const auto defining = [&](std::size_t index) {
         return index < data.definingRanks.size()
             ? rankText(data.definingRanks[index])
             : std::string("?");
     };
+    if (!chinese) {
+        const std::string kicker =
+            data.hasKicker() ? " (kicker " + rankText(data.kickerRank) + ")"
+                             : std::string();
+        switch (data.rank) {
+        case HIGH_CARD: return "High: " + defining(0);
+        case ONE_PAIR: return "Pair: " + defining(0) + kicker;
+        case TWO_PAIR:
+            return "Two Pair: " + defining(0) + " " + defining(1) + kicker;
+        case THREE_OF_A_KIND: return "Trips: " + defining(0) + kicker;
+        case STRAIGHT: return "Straight: " + defining(0) + "-high";
+        case FLUSH: return "Flush: " + defining(0) + "-high";
+        case FULL_HOUSE:
+            return "Full House: " + defining(0) + " over " + defining(1);
+        case FOUR_OF_A_KIND: return "Quads: " + defining(0) + kicker;
+        case STRAIGHT_FLUSH:
+            return data.royalFlush
+                ? "Royal Flush"
+                : "Straight Flush: " + defining(0) + "-high";
+        }
+        return "Unknown";
+    }
     const std::string kicker =
         data.hasKicker() ? "（踢脚 " + rankText(data.kickerRank) + "）"
                          : std::string();

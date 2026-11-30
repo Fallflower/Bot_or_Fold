@@ -197,7 +197,8 @@ constexpr float kThinkingDuration = 0.22f;
 } // namespace motion
 
 struct UiState {
-    std::string playerName = "玩家";
+    std::string playerName = "Player";
+    bool chinese = false;
     float setupScrollOffset = 0.0f;
     int playerCount = 6;
     int initialChips = 200;
@@ -259,6 +260,46 @@ struct UiState {
 GameController controller;
 holdem::client::RemoteSession remote;
 UiState state;
+
+std::string settingsFilePath() {
+    const char* path = std::getenv("HOLDEM_SETTINGS_FILE");
+    return path != nullptr && *path != '\0' ? path : "holdem_settings.txt";
+}
+
+void loadLanguage() {
+    static bool loaded = false;
+    if (loaded) return;
+    loaded = true;
+    if (const char* value = std::getenv("BOT_OR_FOLD_LANG")) {
+        const std::string lang(value);
+        if (lang == "zh" || lang == "zh-CN" || lang == "chinese") {
+            state.chinese = true;
+        } else if (lang == "en" || lang == "english") {
+            state.chinese = false;
+        }
+    }
+    std::ifstream in(settingsFilePath());
+    if (!in) return;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "language=zh" || line == "language=zh-CN") {
+            state.chinese = true;
+        } else if (line == "language=en") {
+            state.chinese = false;
+        }
+    }
+}
+
+void saveLanguage() {
+    std::ofstream out(settingsFilePath(), std::ios::trunc);
+    if (!out) return;
+    out << "language=" << (state.chinese ? "zh" : "en") << '\n';
+}
+
+std::string tr(const std::string& english, const std::string& chinese) {
+    return state.chinese ? chinese : english;
+}
 
 void text(eui::Ui& ui, const std::string& id, const std::string& value,
           float width, float height, float fontSize,
@@ -373,12 +414,12 @@ bool roomCanStart(const holdem::protocol::RoomState& room) {
 
 std::string roomPhaseText(holdem::protocol::RoomPhase phase) {
     switch (phase) {
-    case holdem::protocol::RoomPhase::Waiting: return "等待中";
-    case holdem::protocol::RoomPhase::InHand: return "牌局进行中";
-    case holdem::protocol::RoomPhase::Settled: return "已结算";
-    case holdem::protocol::RoomPhase::Closed: return "房间已关闭";
+    case holdem::protocol::RoomPhase::Waiting: return tr("Waiting", "等待中");
+    case holdem::protocol::RoomPhase::InHand: return tr("Hand in progress", "牌局进行中");
+    case holdem::protocol::RoomPhase::Settled: return tr("Hand settled", "已结算");
+    case holdem::protocol::RoomPhase::Closed: return tr("Room closed", "房间已关闭");
     }
-    return "未知";
+    return tr("Unknown", "未知");
 }
 
 const char* sessionFilePath() {
@@ -547,10 +588,10 @@ void scheduleOnlineReconnect() {
             std::string error;
             if (!remote.connect(host, port, &error)) {
                 return app::async::failure<void>(
-                    error.empty() ? "重连失败" : error);
+                    error.empty() ? tr("reconnect failed", "重连失败") : error);
             }
             if (!remote.sendResume(token)) {
-                return app::async::failure<void>("发送恢复会话请求失败");
+                return app::async::failure<void>(tr("failed to send resume", "发送恢复会话请求失败"));
             }
             return app::async::success();
         },
@@ -612,8 +653,8 @@ void ensureOnlineProgress() {
         }
         if (!sent) {
             state.onlineError = state.onlineIntent == 1
-                ? "发送建房请求失败。"
-                : "请输入房间码。";
+                ? tr("Failed to send create_room.", "发送建房请求失败。")
+                : tr("Please enter a room code.", "请输入房间码。");
             state.onlineIntent = 0;
             state.onlineIntentSent = false;
         }
@@ -643,7 +684,7 @@ void beginOnline() {
     std::string host;
     std::uint16_t port = 0;
     if (!parseServerAddress(trimmed(state.serverAddress), host, port)) {
-        state.onlineError = "服务器地址格式应为 主机 或 主机:端口。";
+        state.onlineError = tr("Server must be HOST or HOST:PORT.", "服务器地址格式应为 主机 或 主机:端口。");
         if (state.serverLocal) stopLocalHost();
         return;
     }
@@ -658,17 +699,17 @@ void beginOnline() {
     state.nextReconnectAt = std::chrono::steady_clock::now();
     startOnlinePolling();
     const std::string name =
-        state.playerName.empty() ? std::string("玩家") : state.playerName;
+        state.playerName.empty() ? std::string(tr("Player", "玩家")) : state.playerName;
     const bool accepted = app::async::restart(
         "holdem.online.connect",
         [host, port, name]() -> app::async::Result<void> {
             std::string error;
             if (!remote.connect(host, port, &error)) {
                 return app::async::failure<void>(
-                    error.empty() ? "连接失败" : error);
+                    error.empty() ? tr("connect failed", "连接失败") : error);
             }
             if (!remote.sendHello(name)) {
-                return app::async::failure<void>("发送握手请求失败");
+                return app::async::failure<void>(tr("failed to send hello", "发送握手请求失败"));
             }
             return app::async::success();
         },
@@ -686,7 +727,7 @@ void beginOnline() {
         });
     if (!accepted) {
         state.onlineConnecting = false;
-        state.onlineError = "连接任务启动失败。";
+        state.onlineError = tr("Failed to start the connection task.", "连接任务启动失败。");
         if (state.localHostActive) stopLocalHost();
     }
     app::requestUpdate();
@@ -700,7 +741,7 @@ bool startLocalHostForOnline() {
     if (!state.localHost->running()) {
         std::string error;
         if (!state.localHost->start(7777, &error)) {
-            state.onlineError = "本地服务器启动失败：" + error;
+            state.onlineError = tr("Failed to start local host: ", "本地服务器启动失败：") + error;
             state.localHostActive = false;
             return false;
         }
@@ -726,7 +767,7 @@ void beginOnlineResume() {
     std::string host;
     std::uint16_t port = 0;
     if (!parseServerAddress(trimmed(state.serverAddress), host, port)) {
-        state.onlineError = "服务器地址格式应为 主机 或 主机:端口。";
+        state.onlineError = tr("Server must be HOST or HOST:PORT.", "服务器地址格式应为 主机 或 主机:端口。");
         return;
     }
 
@@ -748,10 +789,10 @@ void beginOnlineResume() {
             std::string error;
             if (!remote.connect(host, port, &error)) {
                 return app::async::failure<void>(
-                    error.empty() ? "连接失败" : error);
+                    error.empty() ? tr("connect failed", "连接失败") : error);
             }
             if (!remote.sendResume(token)) {
-                return app::async::failure<void>("发送恢复会话请求失败");
+                return app::async::failure<void>(tr("failed to send resume", "发送恢复会话请求失败"));
             }
             return app::async::success();
         },
@@ -766,7 +807,7 @@ void beginOnlineResume() {
         });
     if (!accepted) {
         state.onlineConnecting = false;
-        state.onlineError = "连接任务启动失败。";
+        state.onlineError = tr("Failed to start the connection task.", "连接任务启动失败。");
     }
     app::requestUpdate();
 }
@@ -789,7 +830,7 @@ void textAt(eui::Ui& ui, const std::string& id, const std::string& value,
 
 std::string selectedPositionName() {
     const Position positions(state.playerCount, state.playerCount - 1);
-    return holdem::cli::positionText(positions[state.humanPlayerIndex]);
+    return holdem::cli::positionText(positions[state.humanPlayerIndex], state.chinese);
 }
 
 std::string verticalWord(const std::string& word) {
@@ -821,15 +862,15 @@ bool hasAction(const DecisionRequest& decision, ACTION action) {
 }
 
 std::string actionLabel(const PlayerSnapshot& player) {
-    if (player.folded) return "已弃牌";
-    if (!player.hasLastAction) return player.allIn ? "全下" : "等待";
+    if (player.folded) return tr("Folded", "已弃牌");
+    if (!player.hasLastAction) return player.allIn ? tr("All-in", "全下") : tr("Waiting", "等待");
     if (player.lastAction.act == CALL && player.lastAction.betAmount == 0)
-        return "过牌";
+        return tr("Check", "过牌");
 
-    std::string label = holdem::cli::actionText(player.lastAction.act);
+    std::string label = holdem::cli::actionText(player.lastAction.act, state.chinese);
     if (player.lastAction.act != FOLD)
         label += " " + std::to_string(player.lastAction.betAmount);
-    if (player.allIn) label += " / 全下";
+    if (player.allIn) label += tr(" / All-in", " / 全下");
     return label;
 }
 
@@ -840,8 +881,8 @@ struct SeatBottomText {
 
 SeatBottomText seatBottomText(const PlayerSnapshot& player, bool showCards) {
     if (!showCards) return {actionLabel(player), {}};
-    if (!player.handType.has_value()) return {"暂无牌型", {}};
-    return {holdem::cli::handTypeText(*player.handType), {}};
+    if (!player.handType.has_value()) return {tr("Hand unavailable", "暂无牌型"), {}};
+    return {holdem::cli::handTypeText(*player.handType, state.chinese), {}};
 }
 
 bool isRoundWinner(const RoundResult& result, int playerIndex) {
@@ -868,12 +909,12 @@ std::string roundWinnersText(const RoundResult& result,
                 && award.playerIndex < static_cast<int>(players.size())) {
                 summary += players[static_cast<size_t>(award.playerIndex)].name;
             } else {
-                summary += "玩家 " + std::to_string(award.playerIndex + 1);
+                summary += tr("Player ", "玩家 ") + std::to_string(award.playerIndex + 1);
             }
             summary += "  +" + std::to_string(award.amount);
         }
     }
-    return summary.empty() ? "暂无奖励信息" : summary;
+    return summary.empty() ? tr("No award information", "暂无奖励信息") : summary;
 }
 
 std::string cardSource(const CardSnapshot& card) {
@@ -1163,10 +1204,10 @@ bool setupShowsResume() {
 }
 
 int setupRowCount() {
-    // 第一行 Play mode 在离线和在线模式下都存在。
-    if (!state.onlineSelected) return 6;
+    // Language 行在离线和在线模式下都存在。
+    if (!state.onlineSelected) return 7;
     // 在线固定五行：Play mode、Player name、Server、Address、Room action。
-    int count = 5;
+    int count = 6;
     if (state.serverLocal || state.onlineCreate == 0) {
         // 本机宿主固定创建房间；远程 Create 同样展开四个房间配置行。
         count += 4;
@@ -1282,19 +1323,36 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                 text(formUi, "setup.title", "Bot or Fold", innerWidth,
                      48.0f * metrics.scale, metrics.titleFont);
                 text(formUi, "setup.subtitle",
-                     state.onlineSelected ? "和附近玩家在线对战"
-                                          : "创建新牌桌",
+                     state.onlineSelected ? tr("Play online with other people", "和附近玩家在线对战")
+                                          : tr("Create a new poker table", "创建新牌桌"),
                      innerWidth, 28.0f * metrics.scale, metrics.subtitleFont, kMuted);
 
                 using SetupRowFn = std::function<void(eui::Ui&, float)>;
                 std::vector<SetupRowFn> rows;
                 rows.push_back([&](eui::Ui& rowUi, float width) {
-                    setupRow(rowUi, metrics, "setup.playmode", "游玩模式", width,
+                    setupRow(rowUi, metrics, "setup.language", tr("Language", "语言"), width,
+                             [&](float controlWidth) {
+                        components::segmented(rowUi, "setup.language.segmented")
+                            .size(controlWidth, metrics.controlHeight)
+                            .fontSize(metrics.controlFont)
+                            .items({"English", "中文"})
+                            .selected(state.chinese ? 1 : 0)
+                            .onChange([](int value) {
+                                state.chinese = value == 1;
+                                saveLanguage();
+                                state.setupScrollOffset = 0.0f;
+                                app::detail::requestFullPaint();
+                                app::requestUpdate();
+                            }).build();
+                    });
+                });
+                rows.push_back([&](eui::Ui& rowUi, float width) {
+                    setupRow(rowUi, metrics, "setup.playmode", tr("Play mode", "游玩模式"), width,
                              [&](float controlWidth) {
                         components::segmented(rowUi, "setup.playmode.segmented")
                             .size(controlWidth, metrics.controlHeight)
                             .fontSize(metrics.controlFont)
-                            .items({"离线", "在线"})
+                            .items({tr("Offline", "离线"), tr("Online", "在线")})
                             .selected(state.onlineSelected ? 1 : 0)
                             .onChange([](int value) {
                                 state.onlineSelected = value == 1;
@@ -1304,12 +1362,12 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     });
                 });
                 rows.push_back([&](eui::Ui& rowUi, float width) {
-                    setupRow(rowUi, metrics, "setup.name", "玩家名称", width,
+                    setupRow(rowUi, metrics, "setup.name", tr("Player name", "玩家名称"), width,
                              [&](float controlWidth) {
                         components::input(rowUi, "setup.name.input")
                             .size(controlWidth, metrics.controlHeight)
                             .fontSize(metrics.controlFont)
-                            .value(state.playerName).placeholder("玩家")
+                            .value(state.playerName).placeholder(tr("Player", "玩家"))
                             .onChange([](const std::string& value) {
                                 state.playerName = value;
                             }).build();
@@ -1318,12 +1376,12 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
 
                 if (state.onlineSelected) {
                     rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.net.location", "服务器", width,
+                        setupRow(rowUi, metrics, "setup.net.location", tr("Server", "服务器"), width,
                                  [&](float controlWidth) {
                             components::segmented(rowUi, "setup.net.location.segmented")
                                 .size(controlWidth, metrics.controlHeight)
                                 .fontSize(metrics.controlFont)
-                                .items({"本地", "远程"})
+                                .items({tr("Local", "本地"), tr("Remote", "远程")})
                                 .selected(state.serverLocal ? 0 : 1)
                                 .onChange([](int value) {
                                     state.serverLocal = value == 0;
@@ -1338,7 +1396,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     // 显示本机提示而不是移除该行，避免切换 Server 时整页
                     // 重新排版、输入框跳动以及面板高度突然增加。
                     rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.net.server", "地址", width,
+                        setupRow(rowUi, metrics, "setup.net.server", tr("Address", "地址"), width,
                                  [&](float controlWidth) {
                             if (state.serverLocal) {
                                 rowUi.stack("setup.net.local.address")
@@ -1349,7 +1407,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                             .color(kBackground).radius(6.0f)
                                             .border(1.0f, kBorder).build();
                                         textAt(rowUi, "setup.net.local.address.text",
-                                               "本机创建",
+                                               tr("Created on this device", "本机创建"),
                                                0.0f, 0.0f, controlWidth,
                                                metrics.controlHeight,
                                                metrics.controlFont * 0.82f,
@@ -1369,7 +1427,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         });
                     });
                     rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.net.action", "房间操作", width,
+                        setupRow(rowUi, metrics, "setup.net.action", tr("Room action", "房间操作"), width,
                                  [&](float controlWidth) {
                             if (state.serverLocal) {
                                 rowUi.stack("setup.net.local.action")
@@ -1380,7 +1438,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                             .color(kBackground).radius(6.0f)
                                             .border(1.0f, kBorder).build();
                                         textAt(rowUi, "setup.net.local.action.text",
-                                               "自动创建", 0.0f, 0.0f,
+                                               tr("Create room (auto)", "自动创建"), 0.0f, 0.0f,
                                                controlWidth, metrics.controlHeight,
                                                metrics.controlFont * 0.82f, kMuted,
                                                eui::HorizontalAlign::Center);
@@ -1389,7 +1447,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                 components::segmented(rowUi, "setup.net.action.segmented")
                                     .size(controlWidth, metrics.controlHeight)
                                     .fontSize(metrics.controlFont)
-                                    .items({"创建房间", "加入房间"})
+                                    .items({tr("Create room", "创建房间"), tr("Join room", "加入房间")})
                                     .selected(state.onlineCreate)
                                     .onChange([](int value) {
                                         state.onlineCreate = value;
@@ -1402,7 +1460,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
 
                     auto addCreateRows = [&] {
                         rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.players", "座位数", width,
+                            setupRow(rowUi, metrics, "setup.players", tr("Seats", "座位数"), width,
                                      [&](float controlWidth) {
                                 components::stepper(rowUi, "setup.players.stepper")
                                     .size(controlWidth, metrics.controlHeight)
@@ -1414,12 +1472,12 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                             });
                         });
                         rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.bots", "机器人", width,
+                            setupRow(rowUi, metrics, "setup.bots", tr("Bots", "机器人"), width,
                                      [&](float controlWidth) {
                                 components::segmented(rowUi, "setup.bots.segmented")
                                     .size(controlWidth, metrics.controlHeight)
                                     .fontSize(metrics.controlFont)
-                                    .items({"不补", "补满"})
+                                    .items({tr("No bots", "不补"), tr("Fill seats", "补满")})
                                     .selected(state.onlineBots)
                                     .onChange([](int value) {
                                         state.onlineBots = value;
@@ -1427,12 +1485,12 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                             });
                         });
                         rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.mode", "牌组模式", width,
+                            setupRow(rowUi, metrics, "setup.mode", tr("Game mode", "牌组模式"), width,
                                      [&](float controlWidth) {
                                 components::segmented(rowUi, "setup.mode.segmented")
                                     .size(controlWidth, metrics.controlHeight)
                                     .fontSize(metrics.controlFont)
-                                    .items({"标准", "短牌"})
+                                    .items({tr("Standard", "标准"), tr("Short Deck", "短牌")})
                                     .selected(state.mode)
                                     .onChange([](int value) {
                                         state.mode = value;
@@ -1440,7 +1498,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                             });
                         });
                         rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.chips", "初始筹码", width,
+                            setupRow(rowUi, metrics, "setup.chips", tr("Starting chips", "初始筹码"), width,
                                      [&](float controlWidth) {
                                 components::stepper(rowUi, "setup.chips.stepper")
                                     .size(controlWidth, metrics.controlHeight)
@@ -1455,7 +1513,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
 
                     if (!state.serverLocal && state.onlineCreate == 1) {
                         rows.push_back([&](eui::Ui& rowUi, float width) {
-                            setupRow(rowUi, metrics, "setup.net.code", "房间码", width,
+                            setupRow(rowUi, metrics, "setup.net.code", tr("Room code", "房间码"), width,
                                      [&](float controlWidth) {
                                 components::input(rowUi, "setup.net.code.input")
                                     .size(controlWidth, metrics.controlHeight)
@@ -1472,12 +1530,12 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     }
                 } else {
                     rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.mode", "牌组模式", width,
+                        setupRow(rowUi, metrics, "setup.mode", tr("Game mode", "牌组模式"), width,
                                  [&](float controlWidth) {
                             components::segmented(rowUi, "setup.mode.segmented")
                                 .size(controlWidth, metrics.controlHeight)
                                 .fontSize(metrics.controlFont)
-                                .items({"标准", "短牌"})
+                                .items({tr("Standard", "标准"), tr("Short Deck", "短牌")})
                                 .selected(state.mode)
                                 .onChange([](int value) {
                                     state.mode = value;
@@ -1485,7 +1543,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         });
                     });
                     rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.players", "玩家人数", width,
+                        setupRow(rowUi, metrics, "setup.players", tr("Players", "玩家人数"), width,
                                  [&](float controlWidth) {
                             components::stepper(rowUi, "setup.players.stepper")
                                 .size(controlWidth, metrics.controlHeight)
@@ -1500,7 +1558,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         });
                     });
                     rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.chips", "初始筹码", width,
+                        setupRow(rowUi, metrics, "setup.chips", tr("Starting chips", "初始筹码"), width,
                                  [&](float controlWidth) {
                             components::stepper(rowUi, "setup.chips.stepper")
                                 .size(controlWidth, metrics.controlHeight)
@@ -1512,7 +1570,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         });
                     });
                     rows.push_back([&](eui::Ui& rowUi, float width) {
-                        setupRow(rowUi, metrics, "setup.position", "你的位置", width,
+                        setupRow(rowUi, metrics, "setup.position", tr("Your position", "你的位置"), width,
                                  [&](float controlWidth) {
                             composePositionSelector(rowUi, metrics, controlWidth);
                         });
@@ -1557,18 +1615,18 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
 
                 formUi.rect("setup.divider").size(innerWidth, 1.0f).color(kBorder).build();
                 std::string hint =
-                    "位置按扑克名称显示（小盲、大盲、枪口、后位、庄家）。";
+                    tr("Your position is shown by its poker name (SB, BB, UTG, CO, D).", "位置按扑克名称显示（小盲、大盲、枪口、后位、庄家）。");
                 eui::Color hintColor = kMuted;
                 if (state.onlineSelected) {
                     if (!state.onlineError.empty()) {
                         hint = state.onlineError;
                         hintColor = kRedHover;
                     } else if (state.serverLocal) {
-                        hint = "创建房间时将在这台设备启动本地服务器。";
+                        hint = tr("A local server starts on this device when you create the room.", "创建房间时将在这台设备启动本地服务器。");
                     } else if (state.onlineCreate == 1) {
-                        hint = "输入房主分享的 4 位数字房间码。";
+                        hint = tr("Enter the 4-digit room code shared by the room owner.", "输入房主分享的 4 位数字房间码。");
                     } else {
-                        hint = "在远程服务器上创建房间。";
+                        hint = tr("Create a room on the remote server.", "在远程服务器上创建房间。");
                     }
                 }
                 text(formUi, "setup.hint", hint, innerWidth,
@@ -1578,10 +1636,10 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         .size(innerWidth, 52.0f * metrics.scale)
                         .text(state.onlineSelected
                             ? (state.serverLocal
-                                ? "创建本地房间"
+                                ? tr("Create local room", "创建本地房间")
                                 : (state.onlineCreate == 1
-                                    ? "加入房间" : "创建在线房间"))
-                            : "开始")
+                                    ? tr("Join room", "加入房间") : tr("Create online room", "创建在线房间")))
+                            : tr("Start", "开始"))
                         .fontSize(metrics.buttonFont).radius(7.0f)
                         .colors(kGreen, kGreenHover, kGreenPressed)
                         .onClick(startAction).build();
@@ -1589,7 +1647,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                 if (setupShowsResume()) {
                     components::button(formUi, "setup.resume")
                         .size(innerWidth, 44.0f * metrics.scale)
-                        .text("恢复上次会话")
+                        .text(tr("Resume saved session", "恢复上次会话"))
                         .fontSize(metrics.buttonFont * 0.82f).radius(7.0f)
                         .theme(components::theme::dark(), false)
                         .onClick(beginOnlineResume).build();
@@ -1645,8 +1703,9 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                         const std::string actionWord =
                                             state.onlineSelected
                                                 ? (state.onlineCreate == 1
-                                                    ? "加入房间" : "创建房间")
-                                                : "开始游戏";
+                                                    ? tr("JOIN", "加入房间")
+                                                    : tr("CREATE", "创建房间"))
+                                                : tr("START", "开始游戏");
                                         // 右侧操作面板很高，旧实现沿用表单按钮
                                         // 字号，导致大按钮里只有一小串竖排字母。
                                         const float actionFont = std::clamp(
@@ -1678,28 +1737,28 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
 
 std::string onlineStatusText(const holdem::client::RemoteView& view) {
     if (state.onlineConnecting) {
-        return "正在连接 " + state.serverAddress + "……";
+        return tr("Connecting to ", "正在连接 ") + state.serverAddress + "……";
     }
     if (!state.onlineError.empty()) return state.onlineError;
     switch (view.phase) {
     case holdem::client::SessionPhase::Disconnected:
         return view.sessionToken.empty()
-            ? "连接已断开。"
-            : "连接中断，正在重连……";
+            ? tr("Disconnected.", "连接已断开。")
+            : tr("Connection lost. Reconnecting...", "连接中断，正在重连……");
     case holdem::client::SessionPhase::Connecting:
-        return "已连接，等待服务器握手……";
+        return tr("Connected. Waiting for the server handshake...", "已连接，等待服务器握手……");
     case holdem::client::SessionPhase::Lobby:
-        if (state.onlineIntent == 1) return "正在创建房间……";
-        if (state.onlineIntent == 2) return "正在加入房间……";
-        return "已连接。";
+        if (state.onlineIntent == 1) return tr("Creating room...", "正在创建房间……");
+        if (state.onlineIntent == 2) return tr("Joining room...", "正在加入房间……");
+        return tr("Connected.", "已连接。");
     case holdem::client::SessionPhase::InRoom:
-        return "房间中。";
+        return tr("In room.", "房间中。");
     case holdem::client::SessionPhase::InHand:
-        return "牌局进行中。";
+        return tr("Hand in progress.", "牌局进行中。");
     case holdem::client::SessionPhase::Reconnecting:
-        return "正在重连……";
+        return tr("Reconnecting...", "正在重连……");
     }
-    return "未知状态。";
+    return tr("Unknown state.", "未知状态。");
 }
 
 void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
@@ -1715,7 +1774,7 @@ void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
             ui.rect("online.waiting.bg").size(panelWidth, panelHeight)
                 .color(kSurface).radius(10.0f).border(1.0f, kBorder)
                 .shadow(28.0f, 0.0f, 10.0f, {0.0f, 0.0f, 0.0f, 0.34f}).build();
-            textAt(ui, "online.waiting.title", "在线", 24.0f, 24.0f,
+            textAt(ui, "online.waiting.title", tr("Online", "在线"), 24.0f, 24.0f,
                    panelWidth - 48.0f, 48.0f, 34.0f, kText,
                    eui::HorizontalAlign::Center);
             textAt(ui, "online.waiting.status", onlineStatusText(view),
@@ -1723,12 +1782,12 @@ void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
                    state.onlineError.empty() ? kMuted : kRedHover,
                    eui::HorizontalAlign::Center);
             textAt(ui, "online.waiting.server",
-                   hosting ? "本机服务器" : state.serverAddress,
+                   hosting ? tr("Local server", "本机服务器") : state.serverAddress,
                    32.0f, 158.0f, panelWidth - 64.0f, 28.0f, 15.0f, kMuted,
                    eui::HorizontalAlign::Center);
             if (hosting) {
                 textAt(ui, "online.waiting.host.title",
-                       "为附近玩家提供房间", 32.0f, 194.0f,
+                       tr("Hosting for nearby players", "为附近玩家提供房间"), 32.0f, 194.0f,
                        panelWidth - 64.0f, 26.0f, 17.0f, kGold,
                        eui::HorizontalAlign::Center);
                 textAt(ui, "online.waiting.host.address",
@@ -1736,13 +1795,13 @@ void composeOnlineWaiting(eui::Ui& ui, const eui::Screen& screen,
                        panelWidth - 64.0f, 34.0f, 16.0f, kText,
                        eui::HorizontalAlign::Center);
                 textAt(ui, "online.waiting.host.hint",
-                       "其他玩家：在线 → 加入房间", 32.0f, 262.0f,
+                       tr("Guests: choose Online -> Join room", "其他玩家：在线 → 加入房间"), 32.0f, 262.0f,
                        panelWidth - 64.0f, 26.0f, 14.0f, kMuted,
                        eui::HorizontalAlign::Center);
             }
             components::button(ui, "online.waiting.back")
                 .position((panelWidth - 180.0f) * 0.5f, panelHeight - 76.0f)
-                .size(190.0f, 50.0f).text("返回设置").fontSize(16.0f)
+                .size(190.0f, 50.0f).text(tr("Back to setup", "返回设置")).fontSize(16.0f)
                 .radius(7.0f)
                 .theme(components::theme::dark(), false)
                 .onClick([] { leaveOnline(false); }).build();
@@ -1797,12 +1856,12 @@ void composeLobbyTableStage(eui::Ui& ui,
                 .color(kFelt).radius(tableHeight * 0.5f)
                 .border(2.0f, {0.20f, 0.64f, 0.37f, 0.58f}).build();
 
-            textAt(ui, "lobby.table.code", "房间 " + room.roomCode,
+            textAt(ui, "lobby.table.code", tr("Room ", "房间 ") + room.roomCode,
                    0.0f, height * 0.42f, width, 48.0f, 40.0f, kText,
                    eui::HorizontalAlign::Center);
             const std::string seatedText =
                 std::to_string(room.seats.size()) + " / "
-                + std::to_string(room.config.maxSeats) + " 已入座";
+                + std::to_string(room.config.maxSeats) + tr(" seated", " 已入座");
             textAt(ui, "lobby.table.seated", seatedText,
                    0.0f, height * 0.42f + 50.0f, width, 34.0f, 22.0f, kMuted,
                    eui::HorizontalAlign::Center);
@@ -1812,7 +1871,7 @@ void composeLobbyTableStage(eui::Ui& ui,
                    eui::HorizontalAlign::Center);
             if (state.localHostActive) {
                 textAt(ui, "lobby.table.host",
-                       "主机 " + localHostAddressText(),
+                       tr("Host ", "主机 ") + localHostAddressText(),
                        0.0f, height * 0.42f + 122.0f, width, 30.0f, 18.0f,
                        kGold, eui::HorizontalAlign::Center);
             }
@@ -1887,7 +1946,7 @@ void composeLobbyTableStage(eui::Ui& ui,
 
                 PlayerSnapshot player;
                 player.index = seatIndex;
-                player.name = occupant == nullptr ? "虚位以待" : occupant->name;
+                player.name = occupant == nullptr ? tr("Empty seat", "虚位以待") : occupant->name;
                 player.human = isOwn;
                 player.chips = room.config.startingChips;
 
@@ -1969,7 +2028,7 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                                            "Bot or Fold", 0.0f, 0.0f,
                                            innerWidth * 0.32f, 42.0f, 36.0f, kText);
                                     textAt(ui, "online.header.room",
-                                           "房间 " + room.roomCode,
+                                           tr("Room ", "房间 ") + room.roomCode,
                                            0.0f, 44.0f, innerWidth * 0.32f, 30.0f,
                                            17.0f, kMuted);
                                 }).build();
@@ -1981,11 +2040,11 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                                  eui::HorizontalAlign::Center);
                             text(ui, "online.header.config",
                                  std::string(room.config.mode == GameMode::ShortDeck
-                                     ? "短牌" : "标准")
+                                     ? tr("Short Deck", "短牌") : tr("Standard", "标准"))
                                      + "  |  " + std::to_string(room.config.maxSeats)
-                                     + " 座  |  "
+                                     + tr(" seats  |  ", " 座  |  ")
                                      + std::to_string(room.config.startingChips)
-                                     + " 筹码",
+                                     + tr(" chips", " 筹码"),
                                  innerWidth * 0.32f, 44.0f, 17.0f, kMuted,
                                  eui::HorizontalAlign::Right);
                         }).build();
@@ -2017,19 +2076,19 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                             };
 
                             if (seated && waitingPhase) {
-                                addAction("online.action.stand", "离座", 124.0f,
+                                addAction("online.action.stand", tr("Stand", "离座"), 124.0f,
                                           kSurfaceRaised, kBorder, kSurface,
                                           [] { remote.stand(); });
                                 if (own->sittingOut) {
-                                    addAction("online.action.rebuy", "重买", 134.0f,
+                                    addAction("online.action.rebuy", tr("Re-buy", "重买"), 134.0f,
                                               kGold, kGoldHover, kGoldPressed,
                                               [] { remote.rebuy(); });
                                 } else if (!ready) {
-                                    addAction("online.action.ready", "准备", 134.0f,
+                                    addAction("online.action.ready", tr("Ready", "准备"), 134.0f,
                                               kGreen, kGreenHover, kGreenPressed,
                                               [] { remote.setReady(true); });
                                 } else {
-                                    addAction("online.action.unready", "取消准备",
+                                    addAction("online.action.unready", tr("Unready", "取消准备"),
                                               146.0f, kGold, kGoldHover, kGoldPressed,
                                               [] { remote.setReady(false); });
                                 }
@@ -2037,18 +2096,18 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                             const bool canStartHand = roomCanStart(room);
                             if (isRoomOwner(view)
                                 && room.phase == holdem::protocol::RoomPhase::Waiting) {
-                                addAction("online.action.start", "开始游戏",
+                                addAction("online.action.start", tr("Start game", "开始游戏"),
                                           172.0f, kGreen, kGreenHover, kGreenPressed,
                                           [] { remote.startGame(); }, canStartHand);
                             }
                             if (isRoomOwner(view)
                                 && room.phase == holdem::protocol::RoomPhase::Settled) {
-                                addAction("online.action.next", "下一手",
+                                addAction("online.action.next", tr("Next hand", "下一手"),
                                           158.0f, kGreen, kGreenHover, kGreenPressed,
                                           [] { remote.nextHand(); }, canStartHand);
                             }
                             if (view.table.has_value()) {
-                                addAction("online.action.table", "查看牌桌",
+                                addAction("online.action.table", tr("View table", "查看牌桌"),
                                           158.0f, kGold, kGoldHover, kGoldPressed,
                                           [] {
                                               state.onlineShowTable = true;
@@ -2058,18 +2117,18 @@ void composeOnlineRoom(eui::Ui& ui, const eui::Screen& screen,
                             }
 
                             if (actionX <= 1.0f) {
-                                const char* hint = !seated
-                                    ? "点击桌面空座入座。"
+                                const std::string hint = !seated
+                                    ? tr("Click an empty seat at the table to sit down.", "点击桌面空座入座。")
                                     : (waitingPhase
-                                        ? "等待房间开始。"
-                                        : "牌局进行中。");
+                                        ? tr("Waiting for the room to start.", "等待房间开始。")
+                                        : tr("Hand in progress.", "牌局进行中。"));
                                 textAt(ui, "online.footer.hint", hint, 0.0f, 0.0f,
                                        innerWidth - 146.0f, 56.0f, 17.0f, kMuted);
                             }
 
                             components::button(ui, "online.action.leave")
                                 .position(innerWidth - 124.0f, 0.0f)
-                                .size(124.0f, 56.0f).text("离开").radius(7.0f)
+                                .size(124.0f, 56.0f).text(tr("Leave", "离开")).radius(7.0f)
                                 .fontSize(18.0f)
                                 .colors(kRed, kRedHover, kRedPressed)
                                 .onClick([] { leaveOnline(true); }).build();
@@ -2177,30 +2236,30 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
                 table_layout::kPlayerDetailFontMin,
                 table_layout::kPlayerDetailFontMax);
             std::string positionLabel =
-                "位置 " + holdem::cli::positionText(player.position);
-            std::string stackLabel = "筹码 " + std::to_string(player.chips);
+                tr("Pos  ", "位置 ") + holdem::cli::positionText(player.position, state.chinese);
+            std::string stackLabel = tr("Stack  ", "筹码 ") + std::to_string(player.chips);
             // "Committed" 在窄座位卡中必然越界；使用更短的 "Bet"，
             // 同时下方仍会按实际测量宽度做二次缩放。
-            std::string committedLabel = "投入 " + std::to_string(player.committed);
+            std::string committedLabel = tr("Bet  ", "投入 ") + std::to_string(player.committed);
             eui::Color stackColor = player.active ? kGold : kMuted;
             eui::Color committedColor = kGold;
             if (roomSeat != nullptr) {
                 if (roomEmpty) {
-                    positionLabel = "座位 " + std::to_string(roomSeat->seat);
+                    positionLabel = tr("Seat ", "座位 ") + std::to_string(roomSeat->seat);
                     stackLabel.clear();
                     committedLabel.clear();
                 } else if (roomSeat->sittingOut) {
-                    positionLabel = "坐出";
+                    positionLabel = tr("Sitting out", "坐出");
                     stackLabel.clear();
-                    if (roomSeat->owner) committedLabel = "房主";
-                    else if (roomSeat->bot) committedLabel = "机器人";
-                    else committedLabel = roomSeat->connected ? "在线" : "离线";
+                    if (roomSeat->owner) committedLabel = tr("Owner", "房主");
+                    else if (roomSeat->bot) committedLabel = tr("Bot", "机器人");
+                    else committedLabel = roomSeat->connected ? tr("Online", "在线") : tr("Offline", "离线");
                 } else {
-                    positionLabel = roomSeat->ready ? "已准备" : "未准备";
-                    stackLabel = "筹码 " + std::to_string(player.chips);
-                    if (roomSeat->owner) committedLabel = "房主";
-                    else if (roomSeat->bot) committedLabel = "机器人";
-                    else committedLabel = roomSeat->connected ? "在线" : "离线";
+                    positionLabel = roomSeat->ready ? tr("Ready", "已准备") : tr("Not ready", "未准备");
+                    stackLabel = tr("Stack  ", "筹码 ") + std::to_string(player.chips);
+                    if (roomSeat->owner) committedLabel = tr("Owner", "房主");
+                    else if (roomSeat->bot) committedLabel = tr("Bot", "机器人");
+                    else committedLabel = roomSeat->connected ? tr("Online", "在线") : tr("Offline", "离线");
                     committedColor = roomSeat->connected || roomSeat->bot
                         ? kGold : kRedHover;
                 }
@@ -2275,16 +2334,16 @@ void composeSeat(eui::Ui& ui, const PlayerSnapshot& player, bool dealer,
             SeatBottomText bottomText;
             if (roomSeat != nullptr) {
                 if (roomEmpty) {
-                    bottomText.primary = "点击入座";
+                    bottomText.primary = tr("Click to sit", "点击入座");
                 } else if (roomSeat->sittingOut) {
-                    bottomText.primary = "坐出";
-                    if (roomSeat->owner) bottomText.secondary = "房主";
-                    else if (roomSeat->bot) bottomText.secondary = "机器人";
+                    bottomText.primary = tr("Sitting out", "坐出");
+                    if (roomSeat->owner) bottomText.secondary = tr("Owner", "房主");
+                    else if (roomSeat->bot) bottomText.secondary = tr("Bot", "机器人");
                 } else {
-                    bottomText.primary = roomSeat->ready ? "已准备" : "未准备";
-                    if (roomSeat->owner) bottomText.secondary = "房主";
-                    else if (roomSeat->bot) bottomText.secondary = "机器人";
-                    else if (!roomSeat->connected) bottomText.secondary = "离线";
+                    bottomText.primary = roomSeat->ready ? tr("Ready", "已准备") : tr("Not ready", "未准备");
+                    if (roomSeat->owner) bottomText.secondary = tr("Owner", "房主");
+                    else if (roomSeat->bot) bottomText.secondary = tr("Bot", "机器人");
+                    else if (!roomSeat->connected) bottomText.secondary = tr("Offline", "离线");
                 }
             } else {
                 bottomText = seatBottomText(player, showCards);
@@ -2520,9 +2579,9 @@ void composeCommunity(eui::Ui& ui, const TableSnapshot& table,
     }
 
     std::string potText = table.sidePots.size() > 1
-        ? "总底池  " + std::to_string(table.pot) + "  |  "
-            + std::to_string(table.sidePots.size()) + " 个边池"
-        : "底池  " + std::to_string(table.pot);
+        ? tr("Total pot  ", "总底池  ") + std::to_string(table.pot) + "  |  "
+            + std::to_string(table.sidePots.size()) + tr(" side pots", " 个边池")
+        : tr("Pot  ", "底池  ") + std::to_string(table.pot);
     // 结算态复用原 Pot 徽章展示获奖玩家及其分配到的筹码，
     // 不再在公共牌下方额外创建结果框。
     if (result.settled)
@@ -2777,7 +2836,7 @@ void composeRaiseSlider(eui::Ui& ui, const DecisionRequest& decision,
             ui.rect(id + ".disabled.track")
                 .position(0.0f, height * 0.30f).size(width, height * 0.16f)
                 .color(kSurfaceRaised).radius(height * 0.08f).build();
-            text(ui, id + ".disabled.text", "无法加注", width, height,
+            text(ui, id + ".disabled.text", tr("Raise unavailable", "无法加注"), width, height,
                  13.0f, kMuted, eui::HorizontalAlign::Center);
         }).build();
         return;
@@ -2898,15 +2957,15 @@ void humanActions(eui::Ui& ui, const ControllerView& view, float width) {
         .size(width, 64.0f).gap(10.0f)
         .alignItems(eui::Align::CENTER).justifyContent(eui::Align::CENTER)
         .content([&] {
-            text(ui, "game.action.prompt", "你的行动", 124.0f, 52.0f, 18.0f, kGold);
+            text(ui, "game.action.prompt", tr("Your action", "你的行动"), 124.0f, 52.0f, 18.0f, kGold);
             components::button(ui, "game.action.fold")
-                .size(112.0f, 52.0f).text("弃牌").fontSize(18.0f).radius(6.0f)
+                .size(112.0f, 52.0f).text(tr("Fold", "弃牌")).fontSize(18.0f).radius(6.0f)
                 .colors(kRed, kRedHover, kRedPressed).disabled(!canFold)
                 .onClick([] { activeFrontend().submitHumanAction({FOLD, 0}); }).build();
             components::button(ui, "game.action.call")
                 .size(150.0f, 52.0f)
                 .text(decision.chipsToCall == 0
-                    ? "过牌" : "跟注 " + std::to_string(decision.chipsToCall))
+                    ? tr("Check", "过牌") : tr("Call ", "跟注 ") + std::to_string(decision.chipsToCall))
                 .fontSize(18.0f)
                 .radius(6.0f).colors(kGreen, kGreenHover, kGreenPressed)
                 .disabled(!canCall)
@@ -2915,7 +2974,7 @@ void humanActions(eui::Ui& ui, const ControllerView& view, float width) {
             components::button(ui, "game.action.raise")
                 .size(150.0f, 52.0f)
                 .text(state.raiseAmount == decision.maxRaise
-                    ? "全下" : "加注 " + std::to_string(state.raiseAmount))
+                    ? tr("All-in", "全下") : tr("Raise ", "加注 ") + std::to_string(state.raiseAmount))
                 .fontSize(18.0f)
                 .radius(6.0f).colors(kGold, kGoldHover, kGoldPressed)
                 .disabled(!canRaise)
@@ -2966,14 +3025,14 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
                 if (canNext) {
                     components::button(ui, "game.round.next")
                         .position(nextX, 0.0f)
-                        .size(180.0f, 52.0f).text("下一手")
+                        .size(180.0f, 52.0f).text(tr("Next hand", "下一手"))
                         .fontSize(17.0f).radius(6.0f)
                         .colors(kGreen, kGreenHover, kGreenPressed)
                         .onClick([] { remote.nextHand(); }).build();
                 }
                 components::button(ui, "game.round.room")
                     .position(roomX, 0.0f)
-                    .size(160.0f, 52.0f).text("房间")
+                    .size(160.0f, 52.0f).text(tr("Room", "房间"))
                     .fontSize(17.0f).radius(6.0f)
                     .theme(components::theme::dark(), false)
                     .onClick([] {
@@ -2984,8 +3043,8 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
                 ui.text("game.round.done")
                     .position(statusX, 0.0f)
                     .size(statusWidth, 52.0f)
-                    .text(canNext ? "结果已显示在牌桌"
-                                  : "等待下一手……")
+                    .text(canNext ? tr("Result shown on table", "结果已显示在牌桌")
+                                  : tr("Waiting for the next hand...", "等待下一手……"))
                     .fontSize(16.0f).lineHeight(20.0f).color(kGreenHover)
                     .verticalAlign(eui::VerticalAlign::Center).build();
             }).build();
@@ -2997,18 +3056,18 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
         .content([&] {
             if (!view.table.roundSettled) {
                 ui.text("game.round.done").position(statusX, 0.0f)
-                    .size(statusWidth, 52.0f).text("正在结算……")
+                    .size(statusWidth, 52.0f).text(tr("Settling result...", "正在结算……"))
                     .fontSize(16.0f).lineHeight(20.0f).color(kGold)
                     .verticalAlign(eui::VerticalAlign::Center).build();
             } else {
                 components::button(ui, "game.round.next")
                     .position(nextX, 0.0f)
-                    .size(180.0f, 52.0f).text("下一局")
+                    .size(180.0f, 52.0f).text(tr("Next round", "下一局"))
                     .fontSize(17.0f).radius(6.0f)
                     .colors(kGreen, kGreenHover, kGreenPressed)
                     .onClick(nextRound).build();
                 ui.text("game.round.done").position(statusX, 0.0f)
-                    .size(statusWidth, 52.0f).text("结果已显示在牌桌")
+                    .size(statusWidth, 52.0f).text(tr("Result shown on table", "结果已显示在牌桌"))
                     .fontSize(16.0f).lineHeight(20.0f).color(kGreenHover)
                     .verticalAlign(eui::VerticalAlign::Center).build();
             }
@@ -3100,7 +3159,7 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                                     components::button(ui, "game.header.setup")
                                         .position(0.0f, 44.0f)
                                         .size(180.0f, 44.0f)
-                                        .text(state.onlineActive ? "房间" : "牌桌设置")
+                                        .text(state.onlineActive ? tr("Room", "房间") : tr("Table setup", "牌桌设置"))
                                         .fontSize(18.0f)
                                         .radius(6.0f)
                                         .theme(components::theme::dark(), false)
@@ -3108,15 +3167,15 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                                 }).build();
                             const std::string status =
                                 view.state == ControllerState::WaitingForHuman
-                                ? "轮到你了"
+                                ? tr("Your turn", "轮到你了")
                                 : view.state == ControllerState::RoundFinished
-                                ? "结果已出"
+                                ? tr("Result ready", "结果已出")
                                 : state.onlineActive
-                                ? "等待其他玩家……"
+                                ? tr("Waiting for other players...", "等待其他玩家……")
                                 : (view.state == ControllerState::BotThinking
-                                    ? "机器人思考中……" : "本手结束");
+                                    ? tr("Bot is thinking...", "机器人思考中……") : tr("Round complete", "本手结束"));
                             text(ui, "game.street",
-                                 holdem::cli::streetText(view.table.state)
+                                 holdem::cli::streetText(view.table.state, state.chinese)
                                      + "  -  " + status,
                                  innerWidth * 0.36f, 44.0f, 28.0f,
                                  (view.state == ControllerState::BotThinking
@@ -3127,10 +3186,10 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                                                    : holdem::client::RemoteView{};
                             const std::string modeText = state.onlineActive
                                 ? (remoteView.roomCode.empty()
-                                    ? "在线"
-                                    : "房间 " + remoteView.roomCode)
+                                    ? tr("Online", "在线")
+                                    : tr("Room ", "房间 ") + remoteView.roomCode)
                                 : (view.config.mode == GameMode::Standard
-                                    ? "标准" : "短牌");
+                                    ? tr("Standard", "标准") : tr("Short Deck", "短牌"));
                             text(ui, "game.mode", modeText,
                                  innerWidth * 0.32f, 44.0f, 26.0f, kMuted,
                                  eui::HorizontalAlign::Right);
@@ -3159,8 +3218,8 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
                             else
                                 text(ui, "game.bot.wait",
                                      state.onlineActive
-                                         ? "等待其他玩家……"
-                                         : "正在计算下一步行动……",
+                                         ? tr("Waiting for other players...", "等待其他玩家……")
+                                         : tr("Calculating the next action...", "正在计算下一步行动……"),
                                      innerWidth, 48.0f, 16.0f, kMuted,
                                      eui::HorizontalAlign::Center);
                         }).build();
@@ -3176,10 +3235,10 @@ void composeOnlineStatusOverlay(eui::Ui& ui, const eui::Screen& screen) {
     std::string message;
     if (view.phase == holdem::client::SessionPhase::Disconnected) {
         message = view.sessionToken.empty()
-            ? "与服务器断开连接。"
-            : "连接中断，正在重连……";
+            ? tr("Disconnected from the server.", "与服务器断开连接。")
+            : tr("Connection lost. Reconnecting...", "连接中断，正在重连……");
     } else if (view.phase == holdem::client::SessionPhase::Reconnecting) {
-        message = "正在重连……";
+        message = tr("Reconnecting...", "正在重连……");
     }
     if (message.empty()) return;
 
@@ -3216,12 +3275,12 @@ void composeError(eui::Ui& ui, const eui::Screen& screen, const ControllerView& 
                     ui.column("error.content")
                         .size(460.0f, 216.0f).padding(20.0f).gap(12.0f)
                         .content([&] {
-                            text(ui, "error.title", "操作失败", 420.0f, 30.0f, 22.0f, kRedHover);
+                            text(ui, "error.title", tr("Action failed", "操作失败"), 420.0f, 30.0f, 22.0f, kRedHover);
                             ui.text("error.message").size(420.0f, 66.0f)
                                 .text(view.errorMessage).fontSize(16.0f).lineHeight(22.0f)
                                 .wrap(true).color(kText).build();
                             components::button(ui, "error.dismiss")
-                                .size(160.0f, 44.0f).text("关闭").fontSize(16.0f)
+                                .size(160.0f, 44.0f).text(tr("Dismiss", "关闭")).fontSize(16.0f)
                                 .radius(6.0f)
                                 .colors(kRed, kRedHover, kRedPressed)
                                 .onClick([] {
@@ -3276,6 +3335,7 @@ const DslAppConfig& dslAppConfig() {
 }
 
 void compose(eui::Ui& ui, const eui::Screen& screen) {
+    loadLanguage();
     loadSavedSession();
     applyDemoEnvironment();
     if (state.localHostActive) {

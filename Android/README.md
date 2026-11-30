@@ -81,6 +81,15 @@ sdkmanager "platform-tools" "platforms;android-36" \
 Android 目标通过 `holdem_client` 链接在线模式的 `RemoteSession`；不要只链接
 `holdem_core`，否则原生库会在链接阶段缺少 client 符号。
 
+## 界面语言
+
+GNU/Linux、Windows、macOS 与 Android 的设置页顶部都有 `Language / 语言` 切换：
+
+- `English`：默认英文界面；
+- `中文`：中文界面。
+
+选择会保存到运行目录的 `holdem_settings.txt`，下次启动自动恢复。
+
 ## 局域网热点宿主
 
 Android 版本内置权威服务器，不需要另开电脑或服务器进程：
