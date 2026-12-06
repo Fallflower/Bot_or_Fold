@@ -295,18 +295,26 @@ jobs:
             -DHOLDEM_APP_ICON="$PWD/build-icons/BotOrFold.icns" \
             2>&1 | tee macos-configure.log
 
-      - name: Build and sign macOS arm64 application
+      - name: Build macOS arm64 application
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build-release --parallel 2>&1 | tee macos-build.log
+
+      - name: Verify and sign macOS arm64 application
         if: matrix.platform == 'macos'
         shell: bash
         run: |
           set -euo pipefail
           {
-            cmake --build build-release --parallel
             archs=$(lipo -archs "build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold")
             echo "macOS architectures: $archs"
             [[ "$archs" == "arm64" ]]
-            codesign --force --deep --sign - "build-release/Bot or Fold.app"
-          } 2>&1 | tee macos-build.log
+            # Codesign rejects bundles carrying quarantine/resource-fork xattrs.
+            xattr -cr "build-release/Bot or Fold.app"
+            codesign --force --sign - "build-release/Bot or Fold.app"
+          } 2>&1 | tee macos-sign.log
 
       - name: Create macOS DMG
         if: matrix.platform == 'macos'
@@ -327,17 +335,19 @@ jobs:
         if: failure() && matrix.platform == 'macos'
         shell: bash
         run: |
-          {
-            echo "## macOS build diagnostics"
-            for log in macos-icon.log macos-configure.log macos-build.log macos-dmg.log; do
-              if [[ -f "$log" ]]; then
+          for log in macos-icon.log macos-configure.log macos-build.log \
+                     macos-sign.log macos-dmg.log; do
+            if [[ -f "$log" ]]; then
+              {
                 echo "### $log"
                 echo '```'
                 tail -80 "$log"
                 echo '```'
-              fi
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
+              } >> "$GITHUB_STEP_SUMMARY"
+              message=$(tail -80 "$log" | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-3500)
+              echo "::error title=macOS ${log}::${message}"
+            fi
+          done
 
       - name: Build Android release APK
         if: matrix.platform == 'android'
