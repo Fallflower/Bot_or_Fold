@@ -257,26 +257,34 @@ jobs:
           test -s "dist/Bot-or-Fold-${VERSION}-Windows-x86_64.zip"
           cmake -E tar tf "dist/Bot-or-Fold-${VERSION}-Windows-x86_64.zip"
 
-      - name: Build macOS Universal 2 DMG
+      - name: Generate macOS application icon
         if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            mkdir -p build-icons/BotOrFold.iconset
+            sips -z 16 16 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16.png
+            sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16@2x.png
+            sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32.png
+            sips -z 64 64 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32@2x.png
+            sips -z 128 128 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128.png
+            sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128@2x.png
+            sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256.png
+            sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256@2x.png
+            sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512.png
+            sips -z 1024 1024 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512@2x.png
+            iconutil -c icns build-icons/BotOrFold.iconset \
+              -o build-icons/BotOrFold.icns
+          } 2>&1 | tee macos-icon.log
+
+      - name: Configure macOS Universal 2 build
+        if: matrix.platform == 'macos'
+        shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          mkdir -p build-icons/BotOrFold.iconset
-          sips -z 16 16 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16.png
-          sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16@2x.png
-          sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32.png
-          sips -z 64 64 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32@2x.png
-          sips -z 128 128 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128.png
-          sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128@2x.png
-          sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256.png
-          sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256@2x.png
-          sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512.png
-          sips -z 1024 1024 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512@2x.png
-          iconutil -c icns build-icons/BotOrFold.iconset \
-            -o build-icons/BotOrFold.icns
-
           cmake -S . -B build-release -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
@@ -284,16 +292,50 @@ jobs:
             -DHOLDEM_BUILD_CLI=OFF \
             -DHOLDEM_VERSION="$VERSION" \
             -DPNG_ARM_NEON=off \
-            -DHOLDEM_APP_ICON="$PWD/build-icons/BotOrFold.icns"
-          cmake --build build-release --parallel
-          lipo -info "build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
-          codesign --force --deep --sign - "build-release/Bot or Fold.app"
+            -DHOLDEM_APP_ICON="$PWD/build-icons/BotOrFold.icns" \
+            2>&1 | tee macos-configure.log
 
-          mkdir -p dist
-          cpack --config build-release/CPackConfig.cmake -G DragNDrop -B dist
-          mv dist/Bot-or-Fold-macOS.dmg \
-            "dist/Bot-or-Fold-${VERSION}-macOS-Universal2.dmg"
-          test -s "dist/Bot-or-Fold-${VERSION}-macOS-Universal2.dmg"
+      - name: Build and sign macOS Universal 2 application
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            cmake --build build-release --parallel
+            lipo -info "build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
+            codesign --force --deep --sign - "build-release/Bot or Fold.app"
+          } 2>&1 | tee macos-build.log
+
+      - name: Create macOS DMG
+        if: matrix.platform == 'macos'
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          {
+            mkdir -p dist
+            cpack --config build-release/CPackConfig.cmake -G DragNDrop -B dist
+            mv dist/Bot-or-Fold-macOS.dmg \
+              "dist/Bot-or-Fold-${VERSION}-macOS-Universal2.dmg"
+            test -s "dist/Bot-or-Fold-${VERSION}-macOS-Universal2.dmg"
+          } 2>&1 | tee macos-dmg.log
+
+      - name: Report macOS build diagnostics
+        if: failure() && matrix.platform == 'macos'
+        shell: bash
+        run: |
+          {
+            echo "## macOS build diagnostics"
+            for log in macos-icon.log macos-configure.log macos-build.log macos-dmg.log; do
+              if [[ -f "$log" ]]; then
+                echo "### $log"
+                echo '```'
+                tail -80 "$log"
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Android release APK
         if: matrix.platform == 'android'
