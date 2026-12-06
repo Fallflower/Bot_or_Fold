@@ -193,7 +193,7 @@ scripts/run_local_match.sh --port 7800 --gui-names A,B,C --cli-name D
 |---|---|---|
 | Windows | `Bot-or-Fold-1.0.0-Windows-x86_64.zip` | 便携版，解压即用 |
 | Linux | `Bot-or-Fold-1.0.0-Linux-x86_64.AppImage` | 需要 `chmod +x` |
-| macOS | `Bot-or-Fold-1.0.0-macOS-Universal2.dmg` | Intel 与 Apple Silicon |
+| macOS (Apple Silicon) | `Bot-or-Fold-1.0.0-macOS-arm64.dmg` | macOS 11+，M 系列芯片 |
 | Android | `Bot-or-Fold-1.0.0-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
 
 版本详情与安装说明见 [v1.0.0 发行说明](docs/release-notes/v1.0.0.md)。
@@ -202,7 +202,7 @@ scripts/run_local_match.sh --port 7800 --gui-names A,B,C --cli-name D
 
 - 推送 `v*` tag 或手动触发 `Release` workflow；
 - 先构建并运行 Linux 上的全部 CTest；
-- 通过后由 **Matrix** 并行执行 Linux AppImage、Windows portable ZIP、macOS Universal 2 DMG 和 Android APK 四个打包任务；
+- 通过后由 **Matrix** 并行执行 Linux AppImage、Windows portable ZIP、macOS arm64 DMG 和 Android APK 四个打包任务；
 - 测试与四个平台全部成功后，创建 GitHub Release，并附上 `SHA256SUMS.txt`。
 
 版本号只有一个来源：仓库根目录的 [VERSION](VERSION)。tag 必须与它一致，预发布 tag 可以带后缀（例如 `v1.0.0-rc.1`）。Android 的具体 SDK/NDK/Gradle 要求见 [Android/README.md](Android/README.md)。

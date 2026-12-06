@@ -115,8 +115,8 @@ jobs:
             artifact: windows-portable
             glob: "*.zip"
           - platform: macos
-            name: macOS Universal 2 DMG
-            os: macos-15-intel
+            name: macOS arm64 DMG
+            os: macos-15
             artifact: macos-dmg
             glob: "*.dmg"
           - platform: android
@@ -278,7 +278,7 @@ jobs:
               -o build-icons/BotOrFold.icns
           } 2>&1 | tee macos-icon.log
 
-      - name: Configure macOS Universal 2 build
+      - name: Configure macOS arm64 build
         if: matrix.platform == 'macos'
         shell: bash
         env:
@@ -287,7 +287,7 @@ jobs:
           set -euo pipefail
           cmake -S . -B build-release -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DHOLDEM_BUILD_CLI=OFF \
             -DHOLDEM_VERSION="$VERSION" \
@@ -295,14 +295,16 @@ jobs:
             -DHOLDEM_APP_ICON="$PWD/build-icons/BotOrFold.icns" \
             2>&1 | tee macos-configure.log
 
-      - name: Build and sign macOS Universal 2 application
+      - name: Build and sign macOS arm64 application
         if: matrix.platform == 'macos'
         shell: bash
         run: |
           set -euo pipefail
           {
             cmake --build build-release --parallel
-            lipo -info "build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
+            archs=$(lipo -archs "build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold")
+            echo "macOS architectures: $archs"
+            [[ "$archs" == "arm64" ]]
             codesign --force --deep --sign - "build-release/Bot or Fold.app"
           } 2>&1 | tee macos-build.log
 
@@ -317,8 +319,8 @@ jobs:
             mkdir -p dist
             cpack --config build-release/CPackConfig.cmake -G DragNDrop -B dist
             mv dist/Bot-or-Fold-macOS.dmg \
-              "dist/Bot-or-Fold-${VERSION}-macOS-Universal2.dmg"
-            test -s "dist/Bot-or-Fold-${VERSION}-macOS-Universal2.dmg"
+              "dist/Bot-or-Fold-${VERSION}-macOS-arm64.dmg"
+            test -s "dist/Bot-or-Fold-${VERSION}-macOS-arm64.dmg"
           } 2>&1 | tee macos-dmg.log
 
       - name: Report macOS build diagnostics
