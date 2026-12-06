@@ -116,7 +116,7 @@ jobs:
             glob: "*.zip"
           - platform: macos
             name: macOS Universal 2 DMG
-            os: macos-14
+            os: macos-15-intel
             artifact: macos-dmg
             glob: "*.dmg"
           - platform: android
