@@ -225,5 +225,4 @@ tests/                单元、集成、PTY 与 soak 测试
 
 ## 致谢
 
-- [EUI-NEO](https://github.com/sudoevolve/EUI-NEO) — 本项目 GUI 使用的现代 C++ UI 框架。
-- **sudoevolve** — 感谢开发并开源 EUI-NEO，为 C++ 桌面界面提供了简洁而现代的实现方案。
+- [EUI-NEO](https://github.com/sudoevolve/EUI-NEO) — 本项目 GUI 使用的现代 C++ UI 框架，由 **sudoevolve** 开发并开源，为 C++ 桌面界面提供了简洁而现代的实现方案。
