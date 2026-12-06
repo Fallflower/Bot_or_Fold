@@ -302,29 +302,21 @@ jobs:
           set -euo pipefail
           cmake --build build-release --parallel 2>&1 | tee macos-build.log
 
-      - name: Verify and sign macOS arm64 application
+      - name: Verify macOS arm64 application
         if: matrix.platform == 'macos'
         shell: bash
         run: |
           set -euo pipefail
-          {
-            binary="build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
-            test -f "$binary"
-            archs=$(lipo -archs "$binary")
-            echo "macOS architectures: [$archs]"
-            case "$archs" in
-              *arm64*) ;;
-              *) echo "error: expected arm64, got '$archs'"; exit 1 ;;
-            esac
-            # Codesign rejects bundles carrying quarantine/resource-fork xattrs.
-            echo "clearing extended attributes"
-            xattr -cr "build-release/Bot or Fold.app"
-            echo "signing application"
-            codesign --force --sign - "build-release/Bot or Fold.app"
-            echo "verifying signature"
-            codesign --verify --verbose=2 "build-release/Bot or Fold.app"
-            echo "codesign succeeded"
-          } 2>&1 | tee macos-sign.log
+          binary="build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
+          test -f "$binary"
+          archs=$(lipo -archs "$binary")
+          echo "macOS architectures: [$archs]"
+          case "$archs" in
+            *arm64*) ;;
+            *) echo "error: expected arm64, got '$archs'"; exit 1 ;;
+          esac
+          # The linker ad-hoc signs arm64 executables. The app is intentionally
+          # not notarized, so the DMG is distributed unsigned for right-click Open.
 
       - name: Create macOS DMG
         if: matrix.platform == 'macos'
@@ -346,7 +338,7 @@ jobs:
         shell: bash
         run: |
           for log in macos-icon.log macos-configure.log macos-build.log \
-                     macos-sign.log macos-dmg.log; do
+                     macos-dmg.log; do
             if [[ -f "$log" ]]; then
               {
                 echo "### $log"
