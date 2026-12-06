@@ -289,6 +289,26 @@ if(HOLDEM_BUILD_GUI)
             "$<TARGET_FILE_DIR:holdem_gui>/resources"
     )
 
+    # 将项目协议和第三方声明放在应用内，确保每个平台的安装包都携带许可。
+    set(HOLDEM_LEGAL_DIR "${CMAKE_CURRENT_BINARY_DIR}/legal")
+    file(MAKE_DIRECTORY "${HOLDEM_LEGAL_DIR}")
+    configure_file(LICENSE "${HOLDEM_LEGAL_DIR}/LICENSE" COPYONLY)
+    configure_file(THIRD_PARTY_NOTICES.md
+        "${HOLDEM_LEGAL_DIR}/THIRD_PARTY_NOTICES.md" COPYONLY)
+    file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/packaging/licenses/"
+        DESTINATION "${HOLDEM_LEGAL_DIR}/third-party")
+    add_custom_command(TARGET holdem_gui POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${HOLDEM_LEGAL_DIR}" "$<TARGET_FILE_DIR:holdem_gui>/licenses")
+    if(APPLE)
+        set(HOLDEM_LICENSE_DEST "Bot or Fold.app/Contents/Resources/licenses")
+    elseif(WIN32)
+        set(HOLDEM_LICENSE_DEST "licenses")
+    else()
+        set(HOLDEM_LICENSE_DEST "bin/licenses")
+    endif()
+    install(DIRECTORY "${HOLDEM_LEGAL_DIR}/" DESTINATION "${HOLDEM_LICENSE_DEST}")
+
     if(APPLE)
         install(TARGETS holdem_gui BUNDLE DESTINATION .)
         set(CPACK_GENERATOR "DragNDrop")

@@ -6,7 +6,7 @@
 
 支持标准德州扑克与 Short Deck，提供桌面 GUI、终端 CLI 和 Android 客户端。界面内置 English / 中文双语，并默认跟随系统语言。
 
-当前正式版本：**v1.0.0**。安装包见 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。
+当前正式版本：**v1.0.1**。安装包见 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。
 
 ![游戏桌面展示](game_table.png "游戏桌面展示")
 
@@ -216,16 +216,16 @@ GUI 联调环境变量 `BOT_OR_FOLD_AUTO_ROOM=create|join` 可自动发起建房
 
 ## 下载与发布
 
-正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.0.0 提供：
+正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.0.1 提供：
 
 | 平台 | 发布文件 | 说明 |
 |---|---|---|
-| Windows | `Bot-or-Fold-1.0.0-Windows-x86_64.zip` | 便携版，解压即用 |
-| Linux | `Bot-or-Fold-1.0.0-Linux-x86_64.AppImage` | 需要 `chmod +x` |
-| macOS (Apple Silicon) | `Bot-or-Fold-1.0.0-macOS-arm64.dmg` | macOS 11+，M 系列芯片 |
-| Android | `Bot-or-Fold-1.0.0-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
+| Windows | `Bot-or-Fold-1.0.1-Windows-x86_64.zip` | 便携版，解压即用 |
+| Linux | `Bot-or-Fold-1.0.1-Linux-x86_64.AppImage` | 需要 `chmod +x` |
+| macOS (Apple Silicon) | `Bot-or-Fold-1.0.1-macOS-arm64.dmg` | macOS 11+，M 系列芯片 |
+| Android | `Bot-or-Fold-1.0.1-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
 
-版本详情与安装说明见 [v1.0.0 发行说明](docs/release-notes/v1.0.0.md)。
+版本详情与安装说明见 [v1.0.1 发行说明](docs/release-notes/v1.0.1.md)。
 
 发布流程由 GitHub Actions 驱动：
 
@@ -234,7 +234,7 @@ GUI 联调环境变量 `BOT_OR_FOLD_AUTO_ROOM=create|join` 可自动发起建房
 - 通过后由 **Matrix** 并行执行 Linux AppImage、Windows portable ZIP、macOS arm64 DMG 和 Android APK 四个打包任务；
 - 测试与四个平台全部成功后，创建 GitHub Release，并附上 `SHA256SUMS.txt`。
 
-版本号只有一个来源：仓库根目录的 [VERSION](VERSION)。tag 必须与它一致，预发布 tag 可以带后缀（例如 `v1.0.0-rc.1`）。Android 的具体 SDK/NDK/Gradle 要求见 [Android/README.md](Android/README.md)。
+版本号只有一个来源：仓库根目录的 [VERSION](VERSION)。tag 必须与它一致，预发布 tag 可以带后缀（例如 `v1.0.1-rc.1`）。Android 的具体 SDK/NDK/Gradle 要求见 [Android/README.md](Android/README.md)。
 
 ## 测试
 
@@ -272,3 +272,27 @@ tests/                单元、集成、PTY 与 soak 测试
 ## 致谢
 
 - [EUI-NEO](https://github.com/sudoevolve/EUI-NEO) — 本项目 GUI 使用的现代 C++ UI 框架，由 **sudoevolve** 开发并开源，为 C++ 桌面界面提供了简洁而现代的实现方案。
+
+## 开源许可与使用声明
+
+Copyright (C) 2026 Fallflower 和贡献者。
+本项目原创代码采用 **GNU Affero General Public License v3.0（AGPL-3.0-only）**，
+完整条款见 [LICENSE](LICENSE)。第三方代码、字体及其他第三方资源仍遵循各自许可，
+详见 [第三方声明](THIRD_PARTY_NOTICES.md)，不因本项目授权而变更。
+
+本项目完全免费、免注册登录、没有充值渠道，仅供娱乐和技术交流。
+**不提倡赌博，请勿使用本软件赌博或从事任何违法活动。**
+这是项目的使用倡议，不构成 AGPL 的附加许可限制，也不替代使用者应承担的法律责任。
+
+分发软件或修改版时，请按 AGPL 提供对应源码并保留许可及版权声明。
+修改后的程序通过网络提供交互服务时，还须按 AGPL 第 13 条向交互用户提供
+获取对应源码的机会。开源许可允许商业使用，并不要求所有衍生版本永远免费。
+
+对应版本的完整源码包（包含 EUI-NEO 子模块）随
+[Release](https://github.com/Fallflower/Bot_or_fold/releases) 提供；也可以执行：
+
+```bash
+git clone --recurse-submodules --branch v1.0.1 https://github.com/Fallflower/Bot_or_fold.git
+```
+
+源码包内含构建脚本，桌面构建方法见本文，Android 构建方法见 [Android/README.md](Android/README.md)。

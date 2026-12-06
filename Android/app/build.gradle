@@ -21,6 +21,7 @@ def generatedEuiSourceDir = file("$buildDir/generated/euiNeoSource")
 def generatedFrameworkAssetsDir = file("$buildDir/generated/euiFrameworkAssets")
 def generatedGameAssetsDir = file("$buildDir/generated/holdemGameAssets")
 def generatedResourceAssetsDir = file("$buildDir/generated/holdemResourceAssets")
+def generatedLicenseAssetsDir = file("$buildDir/generated/licenseAssets")
 def generatedIconResDir = file("$buildDir/generated/holdemLauncherIcon")
 def holdemVersionName = providers.gradleProperty("holdemVersion").getOrElse(projectVersionName)
 def versionCodeFromName = { String name ->
@@ -288,6 +289,21 @@ tasks.register("syncGameResources", Copy) {
     into file("$generatedResourceAssetsDir/resources")
 }
 
+tasks.register("syncLicenseAssets", Copy) {
+    dependsOn("prepareSdl2")
+    from(holdemRoot) {
+        include "LICENSE", "THIRD_PARTY_NOTICES.md"
+    }
+    from(file("${holdemRoot}/packaging/licenses")) {
+        into "third-party"
+    }
+    from(file("${sdl2Dir}/LICENSE.txt")) {
+        into "third-party"
+        rename { "SDL2.txt" }
+    }
+    into file("$generatedLicenseAssetsDir/licenses")
+}
+
 tasks.register("syncLauncherIcon", Copy) {
     from file("${holdemRoot}/assets/icon.png")
     into file("$generatedIconResDir/drawable")
@@ -342,7 +358,8 @@ android {
                     "src/main/assets",
                     generatedFrameworkAssetsDir,
                     generatedGameAssetsDir,
-                    generatedResourceAssetsDir
+                    generatedResourceAssetsDir,
+                    generatedLicenseAssetsDir
             ]
             res.srcDirs += [generatedIconResDir]
         }
@@ -371,6 +388,7 @@ preBuild.dependsOn(
         "syncFrameworkAssets",
         "syncGameAssets",
         "syncGameResources",
+        "syncLicenseAssets",
         "syncLauncherIcon",
         "prepareSdl2"
 )

@@ -384,11 +384,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Check out release notes
+      - name: Check out corresponding sources
         uses: actions/checkout@v7
         with:
-          sparse-checkout: docs/release-notes
-          sparse-checkout-cone-mode: false
+          submodules: recursive
 
       - name: Download platform artifacts
         uses: actions/download-artifact@v8
@@ -396,13 +395,26 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Package corresponding sources with submodules and SDL2
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --noproxy '*' --connect-timeout 20 --max-time 120 \
+            https://www.libsdl.org/release/SDL2-2.32.10.tar.gz -o "$RUNNER_TEMP/SDL2.tar.gz"
+          tar -xzf "$RUNNER_TEMP/SDL2.tar.gz" -C "$RUNNER_TEMP"
+          python3 scripts/package_source.py \
+            "release-assets/Bot-or-Fold-${VERSION}-source.tar.gz" \
+            --sdl2 "$RUNNER_TEMP/SDL2-2.32.10"
+
       - name: Generate SHA-256 checksums
         shell: bash
         run: |
           set -euo pipefail
           cd release-assets
           find . -maxdepth 1 -type f -printf '%f\n' | sort
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 5
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
