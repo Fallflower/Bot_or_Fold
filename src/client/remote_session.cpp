@@ -1,6 +1,7 @@
 #include "holdem/client/remote_session.h"
 
 #include "holdem/client/tcp_client_connection.h"
+#include "holdem/version.h"
 
 #include <atomic>
 #include <chrono>
@@ -311,7 +312,7 @@ bool RemoteSession::sendHello(const std::string& nickname) {
         impl_->state.playerName = nickname;
     }
     return impl_->sendMessage(protocol::message_type::hello,
-                              protocol::Hello{"0.1.0", nickname});
+                              protocol::Hello{holdem::kVersion, nickname});
 }
 
 bool RemoteSession::sendResume(const std::string& token) {

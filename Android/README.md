@@ -37,6 +37,19 @@ The debug APK is written to:
 Android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
+For a distributable build, run:
+
+```bash
+./Android/scripts/build-apk.sh --task :app:assembleRelease
+```
+
+The release APK is written to `Android/app/build/outputs/apk/release/app-release.apk`.
+Its `versionName` defaults to the repository root `VERSION` file; `versionCode` is
+derived from that version (`1.0.0` → `10000`). `--version-name` and `--version-code`
+can still override both values. The release build currently uses the debug signing
+configuration so it can be sideloaded; replace it with a private keystore before
+publishing to an app store.
+
 ### Linux 构建
 
 Linux 无需安装 Android Studio，可使用命令行 SDK/Gradle 构建。本机已验证的工具链：

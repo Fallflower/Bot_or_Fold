@@ -1,0 +1,374 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+# 发布过程中不取消正在进行的任务：tag 只应产生一个完整、可复现的 Release。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      is_release: ${{ steps.version.outputs.is_release }}
+    steps:
+      - name: Check out version file
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve version from tag or VERSION
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          project_version="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$project_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION must be a semantic version such as 1.0.0, got '$project_version'."
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            # tag 必须与 VERSION 一致；允许 1.0.0-rc.1 这类预发布后缀。
+            if [[ "$version" != "$project_version" && "$version" != "$project_version"-* ]]; then
+              echo "::error::Tag '$GITHUB_REF_NAME' does not match VERSION '$project_version'."
+              exit 1
+            fi
+            is_release=true
+          else
+            version="$project_version"
+            is_release=false
+          fi
+
+          IFS=. read -r major minor patch <<< "${version%%-*}"
+          version_code=$(( 10#$major * 10000 + 10#$minor * 100 + 10#$patch ))
+          if (( version_code < 1 || version_code > 2100000000 )); then
+            echo "::error::Computed Android versionCode $version_code is out of range."
+            exit 1
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "is_release=$is_release" >> "$GITHUB_OUTPUT"
+          echo "Resolved version $version (Android versionCode $version_code, release=$is_release)"
+
+  test:
+    name: Build and test (Linux)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build build-essential
+
+      - name: Configure tests
+        run: |
+          cmake -S . -B build-test -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHOLDEM_BUILD_GUI=OFF \
+            -DHOLDEM_BUILD_CLI=ON \
+            -DHOLDEM_BUILD_SERVER=ON \
+            -DHOLDEM_VERSION="${{ needs.prepare.outputs.version }}" \
+            -DBUILD_TESTING=ON
+
+      - name: Build tests
+        run: cmake --build build-test --parallel
+
+      - name: Run CTest
+        run: ctest --test-dir build-test --output-on-failure --timeout 300
+
+  build:
+    name: ${{ matrix.name }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            name: Linux x86_64 AppImage
+            os: ubuntu-22.04
+            artifact: linux-appimage
+            glob: "*.AppImage"
+          - platform: windows
+            name: Windows x86_64 portable ZIP
+            os: windows-latest
+            artifact: windows-portable
+            glob: "*.zip"
+          - platform: macos
+            name: macOS Universal 2 DMG
+            os: macos-14
+            artifact: macos-dmg
+            glob: "*.dmg"
+          - platform: android
+            name: Android arm64-v8a APK
+            os: ubuntu-latest
+            artifact: android-apk
+            glob: "*.apk"
+
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # ---------------------------------------------------------------------
+      # 平台工具链
+      # ---------------------------------------------------------------------
+
+      - name: Set up MSYS2 (Windows)
+        if: matrix.platform == 'windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-python-pillow
+
+      - name: Set up Java (Android)
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        if: matrix.platform == 'android'
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android toolchain
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          sdkmanager \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.0.12077973" \
+            "cmake;3.22.1"
+
+      - name: Set up Gradle (Android)
+        if: matrix.platform == 'android'
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Cache SDL2 sources (Android)
+        if: matrix.platform == 'android'
+        uses: actions/cache@v6
+        with:
+          path: Android/.deps
+          key: holdem-android-sdl2-2.32.10
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build build-essential libgl1-mesa-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
+            libxi-dev libwayland-dev libxkbcommon-dev \
+            libcurl4-openssl-dev \
+            python3-pil
+
+      # ---------------------------------------------------------------------
+      # 平台构建；四个矩阵任务并行执行
+      # ---------------------------------------------------------------------
+
+      - name: Build Linux AppImage
+        if: matrix.platform == 'linux'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          OUTPUT: Bot-or-Fold-${{ needs.prepare.outputs.version }}-Linux-x86_64.AppImage
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHOLDEM_BUILD_CLI=OFF \
+            -DHOLDEM_VERSION="$VERSION"
+          cmake --build build-release --parallel
+          cmake --install build-release --prefix "$PWD/AppDir/usr"
+
+          python3 packaging/generate_icons.py \
+            assets/icon.png build-icons/bot-or-fold.png --format png
+          curl -L --fail --retry 3 \
+            -o linuxdeploy.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./linuxdeploy.AppImage \
+            --appdir AppDir \
+            --desktop-file packaging/linux/bot-or-fold.desktop \
+            --icon-file build-icons/bot-or-fold.png \
+            --output appimage
+
+          mkdir -p dist
+          mv "$OUTPUT" dist/
+          chmod +x "dist/$OUTPUT"
+          test -s "dist/$OUTPUT"
+
+      - name: Build Windows portable ZIP
+        if: matrix.platform == 'windows'
+        shell: msys2 {0}
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          python packaging/generate_icons.py \
+            assets/icon.png build-icons/BotOrFold.ico --format ico
+          cmake -S . -B build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHOLDEM_BUILD_CLI=OFF \
+            -DHOLDEM_VERSION="$VERSION" \
+            -DHOLDEM_APP_ICON="$PWD/build-icons/BotOrFold.ico"
+          cmake --build build-release --parallel
+          cmake --install build-release --prefix "$PWD/package/Bot-or-Fold"
+
+          # MinGW 运行时不在 Windows 自带；把 ldd 解析到的 mingw64 DLL 一并打包。
+          while IFS= read -r dll; do
+            if [[ -n "$dll" ]]; then
+              cp -n "$dll" package/Bot-or-Fold/
+            fi
+          done < <(ldd "package/Bot-or-Fold/Bot or Fold.exe" \
+            | awk '/\/mingw64\/bin\// { print $3 }' | sort -u)
+
+          mkdir -p dist
+          cmake -E chdir package cmake -E tar cf \
+            "../dist/Bot-or-Fold-${VERSION}-Windows-x86_64.zip" \
+            --format=zip -- Bot-or-Fold
+          test -s "dist/Bot-or-Fold-${VERSION}-Windows-x86_64.zip"
+          cmake -E tar tf "dist/Bot-or-Fold-${VERSION}-Windows-x86_64.zip"
+
+      - name: Build macOS Universal 2 DMG
+        if: matrix.platform == 'macos'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p build-icons/BotOrFold.iconset
+          sips -z 16 16 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16.png
+          sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16@2x.png
+          sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32.png
+          sips -z 64 64 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32@2x.png
+          sips -z 128 128 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128.png
+          sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128@2x.png
+          sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256.png
+          sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256@2x.png
+          sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512.png
+          sips -z 1024 1024 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512@2x.png
+          iconutil -c icns build-icons/BotOrFold.iconset \
+            -o build-icons/BotOrFold.icns
+
+          cmake -S . -B build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DHOLDEM_BUILD_CLI=OFF \
+            -DHOLDEM_VERSION="$VERSION" \
+            -DPNG_ARM_NEON=off \
+            -DHOLDEM_APP_ICON="$PWD/build-icons/BotOrFold.icns"
+          cmake --build build-release --parallel
+          lipo -info "build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
+          codesign --force --deep --sign - "build-release/Bot or Fold.app"
+
+          mkdir -p dist
+          cpack --config build-release/CPackConfig.cmake -G DragNDrop -B dist
+          mv dist/Bot-or-Fold-macOS.dmg \
+            "dist/Bot-or-Fold-${VERSION}-macOS-Universal2.dmg"
+          test -s "dist/Bot-or-Fold-${VERSION}-macOS-Universal2.dmg"
+
+      - name: Build Android release APK
+        if: matrix.platform == 'android'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          chmod +x external/EUI-NEO/Android/gradlew
+          external/EUI-NEO/Android/gradlew -p Android \
+            :app:assembleRelease \
+            -PholdemVersion="$VERSION" \
+            -PholdemVersionCode="$VERSION_CODE"
+          mkdir -p dist
+          cp Android/app/build/outputs/apk/release/app-release.apk \
+            "dist/Bot-or-Fold-${VERSION}-Android-arm64-v8a.apk"
+          test -s "dist/Bot-or-Fold-${VERSION}-Android-arm64-v8a.apk"
+
+      - name: Upload platform artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.glob }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release notes
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: docs/release-notes
+          sparse-checkout-cone-mode: false
+
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          find . -maxdepth 1 -type f -printf '%f\n' | sort
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="docs/release-notes/${GITHUB_REF_NAME}.md"
+          args=(
+            release create "$GITHUB_REF_NAME"
+            --verify-tag
+            --title "Bot or Fold ${GITHUB_REF_NAME}"
+          )
+          if [[ -f "$notes" ]]; then
+            args+=(--notes-file "$notes")
+          else
+            args+=(--generate-notes)
+          fi
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          args+=(release-assets/*)
+          gh "${args[@]}"

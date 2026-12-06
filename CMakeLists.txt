@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.14)
-project(Holdem VERSION 0.1.0 LANGUAGES C CXX)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" HOLDEM_VERSION_FILE LIMIT_COUNT 1)
+string(STRIP "${HOLDEM_VERSION_FILE}" HOLDEM_VERSION_FILE)
+if(NOT HOLDEM_VERSION_FILE MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR
+        "VERSION must contain a semantic version such as 1.0.0, got '${HOLDEM_VERSION_FILE}'")
+endif()
+project(Holdem VERSION ${HOLDEM_VERSION_FILE} LANGUAGES C CXX)
 
 find_package(Threads REQUIRED)
 
@@ -51,6 +57,10 @@ add_library(holdem_core STATIC ${HOLDEM_CORE_SOURCES})
 target_include_directories(holdem_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
+# 版本号只有一个来源：仓库根目录的 VERSION 文件。客户端握手、服务器
+# 信息和发布包都读取同一个值，避免代码内的版本字符串与打包版本漂移。
+target_compile_definitions(holdem_core PUBLIC
+    HOLDEM_VERSION_STRING="${PROJECT_VERSION}")
 
 # ============================================================================
 # Compiler flags

@@ -59,3 +59,8 @@ target_include_directories(main PRIVATE
 target_link_libraries(main PRIVATE
     holdem_core holdem_client holdem_server_lib eui::neo SDL2::SDL2)
 eui_neo_configure_app(main)
+# EUI-NEO disables C++ exceptions in non-Debug builds. The Holdem protocol
+# parser throws ProtocolError on malformed frames, so restore exceptions after
+# EUI's target options for the Android entry point.
+target_compile_options(main PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-fexceptions>)

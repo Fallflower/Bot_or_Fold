@@ -6,6 +6,8 @@
 
 支持标准德州扑克与 Short Deck，提供桌面 GUI、终端 CLI 和 Android 客户端。界面内置 English / 中文双语，并默认跟随系统语言。
 
+当前正式版本：**v1.0.0**。安装包见 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。
+
 ![游戏桌面展示](game_table.png "游戏桌面展示")
 
 ## 为什么选择 Bot or Fold
@@ -183,16 +185,27 @@ scripts/run_local_match.sh --help
 scripts/run_local_match.sh --port 7800 --gui-names A,B,C --cli-name D
 ```
 
-## 多平台发布构建
+## 下载与发布
 
-GitHub Actions 可构建：
+正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.0.0 提供：
 
-- Windows portable ZIP
-- Linux x86_64 AppImage
-- macOS Universal 2 DMG
-- Android arm64-v8a APK
+| 平台 | 发布文件 | 说明 |
+|---|---|---|
+| Windows | `Bot-or-Fold-1.0.0-Windows-x86_64.zip` | 便携版，解压即用 |
+| Linux | `Bot-or-Fold-1.0.0-Linux-x86_64.AppImage` | 需要 `chmod +x` |
+| macOS | `Bot-or-Fold-1.0.0-macOS-Universal2.dmg` | Intel 与 Apple Silicon |
+| Android | `Bot-or-Fold-1.0.0-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
 
-推送 `v*` tag 时会创建 GitHub Release。Android 的具体 SDK/NDK/Gradle 要求见 [Android/README.md](Android/README.md)。
+版本详情与安装说明见 [v1.0.0 发行说明](docs/release-notes/v1.0.0.md)。
+
+发布流程由 GitHub Actions 驱动：
+
+- 推送 `v*` tag 或手动触发 `Release` workflow；
+- 先构建并运行 Linux 上的全部 CTest；
+- 通过后由 **Matrix** 并行执行 Linux AppImage、Windows portable ZIP、macOS Universal 2 DMG 和 Android APK 四个打包任务；
+- 测试与四个平台全部成功后，创建 GitHub Release，并附上 `SHA256SUMS.txt`。
+
+版本号只有一个来源：仓库根目录的 [VERSION](VERSION)。tag 必须与它一致，预发布 tag 可以带后缀（例如 `v1.0.0-rc.1`）。Android 的具体 SDK/NDK/Gradle 要求见 [Android/README.md](Android/README.md)。
 
 ## 测试
 
@@ -200,6 +213,8 @@ GitHub Actions 可构建：
 cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
+
+CI 中的 `Release` workflow 使用 Release 配置构建非 GUI 目标并执行同一套 CTest；本地开发也可用上述命令快速回归。
 
 项目测试覆盖：
 
@@ -220,6 +235,8 @@ src/gui/              EUI-NEO GUI
 src/cli/              离线/在线 CLI
 resources/            牌型表运行时资源
 Android/              Android Gradle/CMake 打包工程
+docs/release-notes/   各版本发行说明
+VERSION               发布版本号唯一来源
 tests/                单元、集成、PTY 与 soak 测试
 ```
 

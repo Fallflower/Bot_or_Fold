@@ -1,6 +1,7 @@
 #include "gui/localHost.h"
 
 #include "holdem/server/server.h"
+#include "holdem/version.h"
 
 #include <algorithm>
 #include <cctype>
@@ -76,7 +77,7 @@ bool LocalHost::start(std::uint16_t requestedPort, std::string* error) {
         options.handshakeTimeout = std::chrono::seconds(10);
         options.lobby.maxRooms = 4;
         options.lobby.sessionTtl = std::chrono::seconds(30);
-        options.lobby.serverVersion = "0.1.0";
+        options.lobby.serverVersion = holdem::kVersion;
 
         auto server = std::make_unique<server::Server>(std::move(options));
         std::string startError;

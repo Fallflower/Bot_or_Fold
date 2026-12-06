@@ -4,6 +4,7 @@
 #include "holdem/protocol/messages.h"
 #include "holdem/server/room.h"
 #include "holdem/server/types.h"
+#include "holdem/version.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -21,7 +22,7 @@ struct LobbyOptions {
     std::size_t maxRooms = 100;
     // 断线会话在离开房间后保留的时长；到期后 token 失效。
     std::chrono::milliseconds sessionTtl{60000};
-    std::string serverVersion = "0.1.0";
+    std::string serverVersion = holdem::kVersion;
 };
 
 class Lobby {

@@ -15,14 +15,26 @@ def sdl2Archive = file("${rootDir}/.deps/SDL2-${sdl2Version}.tar.gz")
 def managedSdl2Dir = file("${rootDir}/.deps/SDL2-${sdl2Version}")
 def sdl2Dir = usesManagedSdl2 ? managedSdl2Dir : file(sdl2DirValue)
 def holdemRoot = file("../..")
+def projectVersionName = file("${holdemRoot}/VERSION").text.trim()
 def euiRoot = file("../../external/EUI-NEO")
 def generatedEuiSourceDir = file("$buildDir/generated/euiNeoSource")
 def generatedFrameworkAssetsDir = file("$buildDir/generated/euiFrameworkAssets")
 def generatedGameAssetsDir = file("$buildDir/generated/holdemGameAssets")
 def generatedResourceAssetsDir = file("$buildDir/generated/holdemResourceAssets")
 def generatedIconResDir = file("$buildDir/generated/holdemLauncherIcon")
-def holdemVersionName = providers.gradleProperty("holdemVersion").getOrElse("0.1.0")
-def holdemVersionCode = providers.gradleProperty("holdemVersionCode").getOrElse("1").toInteger()
+def holdemVersionName = providers.gradleProperty("holdemVersion").getOrElse(projectVersionName)
+def versionCodeFromName = { String name ->
+    def parts = name.split("-", 2)[0].tokenize(".").collect {
+        it.isInteger() ? it.toInteger() : 0
+    }
+    while (parts.size() < 3) {
+        parts << 0
+    }
+    return parts[0] * 10000 + parts[1] * 100 + parts[2]
+}
+def holdemVersionCode = providers.gradleProperty("holdemVersionCode")
+        .getOrElse(versionCodeFromName(holdemVersionName).toString())
+        .toInteger()
 
 tasks.register("downloadSdl2") {
     outputs.file(sdl2Archive)
@@ -296,6 +308,9 @@ android {
 
         externalNativeBuild {
             cmake {
+                // NDK release builds disable C++ exceptions by default, but the
+                // protocol parser throws ProtocolError on malformed frames.
+                cppFlags "-fexceptions"
                 arguments(
                         "-DEUI_ANDROID_SDL2_DIR=${sdl2Dir.absolutePath.replace("\\", "/")}",
                         "-DEUI_NEO_ROOT=${generatedEuiSourceDir.absolutePath.replace("\\", "/")}",

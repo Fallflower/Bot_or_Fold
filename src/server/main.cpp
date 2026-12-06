@@ -2,6 +2,7 @@
 #include "handType_.h"
 #include "holdem/server/hand_history.h"
 #include "holdem/server/server.h"
+#include "holdem/version.h"
 #include "resource_locator.h"
 
 #include <chrono>
@@ -56,7 +57,7 @@ bool parseInteger(const char* text, long long& value) {
 
 int main(int argc, char** argv) {
     holdem::server::ServerOptions options;
-    options.lobby.serverVersion = "0.1.0";
+    options.lobby.serverVersion = holdem::kVersion;
     std::string resourceRoot;
     std::shared_ptr<holdem::server::HandHistory> handHistory;
     long long statsIntervalMs = 0;
