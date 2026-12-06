@@ -5,6 +5,7 @@
 #include "cliText.h"
 #include "guiPresentation.h"
 #include "holdem/client/remote_session.h"
+#include "holdem/client/demo_startup.h"
 #include "position.h"
 
 #include <algorithm>
@@ -260,6 +261,7 @@ struct UiState {
 GameController controller;
 holdem::client::RemoteSession remote;
 UiState state;
+holdem::client::RoomReadyFile demoReadyFile;
 
 std::string settingsFilePath() {
     const char* path = std::getenv("HOLDEM_SETTINGS_FILE");
@@ -485,7 +487,18 @@ void applyDemoEnvironment() {
         state.onlineCreate = 1;
         state.joinCode = value;
     }
-
+    if (const char* value = std::getenv("BOT_OR_FOLD_LOCAL")) {
+        state.serverLocal = std::string(value) == "1";
+    }
+    if (const char* value = std::getenv("BOT_OR_FOLD_AUTO_ROOM")) {
+        const std::string action(value);
+        if (action == "create" || action == "join") {
+            state.onlineSelected = true;
+            state.onlineCreate = action == "create" ? 0 : 1;
+            state.playerCount = 9;
+            state.onlineBots = 0;
+        }
+    }
 }
 
 void loadSavedSession() {
@@ -626,6 +639,7 @@ void ensureOnlineProgress() {
     if (!state.onlineActive) return;
     const holdem::client::RemoteView view = remote.snapshot();
     persistSessionIfNeeded(view);
+    demoReadyFile.notify(view);
     // 只有确认已经进入房间后才消费 create/join 意图。连接中可能仍缓存
     // 上一个会话的房间，不能据此取消本次建房/加入请求。
     if (view.phase == holdem::client::SessionPhase::InRoom
@@ -3338,6 +3352,15 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
     loadLanguage();
     loadSavedSession();
     applyDemoEnvironment();
+    static bool demoStarted = false;
+    if (!demoStarted) {
+        demoStarted = true;
+        if (const char* action = std::getenv("BOT_OR_FOLD_AUTO_ROOM")) {
+            if (std::string(action) == "create" || std::string(action) == "join") {
+                beginOnline();
+            }
+        }
+    }
     if (state.localHostActive) {
         refreshLocalHostAddresses();
         if (!localHostRunning()) {

@@ -185,6 +185,31 @@ scripts/run_local_match.sh --help
 scripts/run_local_match.sh --port 7800 --gui-names A,B,C --cli-name D
 ```
 
+### 九人联调：5 个 GUI + 4 个 CLI
+
+```bash
+scripts/run_full_table.sh
+```
+
+脚本依次启动五个 GUI 和四个 CLI。第一个 GUI 自动创建九人房，其余客户端
+收到服务端入房确认后才启动下一位；四个 CLI 默认各自打开终端。入房后自行入座、
+准备，由第一个 GUI 玩家开始游戏。配置和会话各自隔离，Ctrl+C 统一清理本轮进程。
+原有 `run_local_match.sh` 保留三 GUI、一 CLI 的手动联调方式。
+
+```bash
+# 改用空闲端口
+scripts/run_full_table.sh --port 7800
+# 自动验证全部入房后退出；CLI 使用后台伪终端
+scripts/run_full_table.sh --no-terminal --smoke-test --port 7800
+```
+
+需要 Python 3、util-linux `script`；交互模式还需要 `x-terminal-emulator`。
+`--gui-names` 接受五个逗号分隔的名字，`--cli-names` 接受四个；更多选项见 `--help`。
+GUI 联调环境变量 `BOT_OR_FOLD_AUTO_ROOM=create|join` 可自动发起建房或加入，
+`BOT_OR_FOLD_ROOM` 指定房间码，`BOT_OR_FOLD_SERVER` 指定服务器地址，
+`BOT_OR_FOLD_LOCAL=1` 选择本地模式。`BOT_OR_FOLD_READY_FILE` 在服务端确认入房后
+写入房号，供脚本同步启动；它不包含会话令牌。
+
 在 GUI 中选择“本地 → 加入房间”会连接本机已有的服务器，不再启动新的服务器。
 默认连接 `127.0.0.1:7777`；如果房主因端口占用使用了其他端口，请在地址栏填写
 `127.0.0.1:实际端口`，再输入该服务器上的房间码。跨设备加入仍选择远程并填写房主地址。

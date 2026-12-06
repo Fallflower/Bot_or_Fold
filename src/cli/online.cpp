@@ -5,6 +5,7 @@
 #include "cliMenu.h"
 #include "cliText.h"
 #include "holdem/client/remote_session.h"
+#include "holdem/client/demo_startup.h"
 #include "tableText.h"
 
 #include <algorithm>
@@ -962,8 +963,10 @@ int runOnlineCli(int argc, char** argv) {
     bool reconnectNotice = false;
     auto nextReconnect = std::chrono::steady_clock::now();
 
+    client::RoomReadyFile demoReadyFile;
     while (!quit) {
         client::RemoteView view = session.snapshot();
+        demoReadyFile.notify(view);
         if (view.phase == client::SessionPhase::Disconnected) {
             if (view.sessionToken.empty()) {
                 std::cout << "连接已关闭。\n";

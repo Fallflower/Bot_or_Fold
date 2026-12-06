@@ -1,5 +1,6 @@
 #include "gui/localHost.h"
 #include "holdem/client/remote_session.h"
+#include "holdem/client/demo_startup.h"
 
 #include <cassert>
 #include <chrono>
@@ -78,6 +79,41 @@ int main() {
     }, 3s));
     assert(host.running());
 
+    // 旧房间缓存不算入房成功，脚本只能收到本次服务器确认后的房号。
+    const auto directory = std::filesystem::temp_directory_path()
+        / ("bot-fold-ready-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(std::filesystem::create_directory(directory));
+    const auto marker = directory / "room.ready";
+    const std::string markerPath = marker.string();
+    const char* oldValue = std::getenv("BOT_OR_FOLD_READY_FILE");
+    const bool hadValue = oldValue != nullptr;
+    const std::string previous = hadValue ? oldValue : "";
+#if defined(_WIN32)
+    assert(_putenv_s("BOT_OR_FOLD_READY_FILE", markerPath.c_str()) == 0);
+#else
+    assert(setenv("BOT_OR_FOLD_READY_FILE", markerPath.c_str(), 1) == 0);
+#endif
+    client::RoomReadyFile ready;
+    client::RemoteView pending = view;
+    pending.phase = client::SessionPhase::Connecting;
+    ready.notify(pending);
+    assert(!std::filesystem::exists(marker));
+    ready.notify(guest.snapshot());
+    assert(std::filesystem::exists(marker));
+    std::ifstream input(marker);
+    std::string published;
+    std::getline(input, published);
+    assert(published == view.room->roomCode);
+    input.close();
+    assert(!std::filesystem::exists(markerPath + ".tmp"));
+#if defined(_WIN32)
+    assert(_putenv_s("BOT_OR_FOLD_READY_FILE", previous.c_str()) == 0);
+#else
+    if (hadValue) assert(setenv("BOT_OR_FOLD_READY_FILE", previous.c_str(), 1) == 0);
+    else assert(unsetenv("BOT_OR_FOLD_READY_FILE") == 0);
+#endif
+    std::filesystem::remove_all(directory);
     guest.close();
 
     host.stop();
