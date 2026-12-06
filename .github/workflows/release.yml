@@ -308,12 +308,22 @@ jobs:
         run: |
           set -euo pipefail
           {
-            archs=$(lipo -archs "build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold")
-            echo "macOS architectures: $archs"
-            [[ "$archs" == "arm64" ]]
+            binary="build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
+            test -f "$binary"
+            archs=$(lipo -archs "$binary")
+            echo "macOS architectures: [$archs]"
+            case "$archs" in
+              *arm64*) ;;
+              *) echo "error: expected arm64, got '$archs'"; exit 1 ;;
+            esac
             # Codesign rejects bundles carrying quarantine/resource-fork xattrs.
+            echo "clearing extended attributes"
             xattr -cr "build-release/Bot or Fold.app"
+            echo "signing application"
             codesign --force --sign - "build-release/Bot or Fold.app"
+            echo "verifying signature"
+            codesign --verify --verbose=2 "build-release/Bot or Fold.app"
+            echo "codesign succeeded"
           } 2>&1 | tee macos-sign.log
 
       - name: Create macOS DMG
