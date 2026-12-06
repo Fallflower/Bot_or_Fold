@@ -185,6 +185,10 @@ scripts/run_local_match.sh --help
 scripts/run_local_match.sh --port 7800 --gui-names A,B,C --cli-name D
 ```
 
+在 GUI 中选择“本地 → 加入房间”会连接本机已有的服务器，不再启动新的服务器。
+默认连接 `127.0.0.1:7777`；如果房主因端口占用使用了其他端口，请在地址栏填写
+`127.0.0.1:实际端口`，再输入该服务器上的房间码。跨设备加入仍选择远程并填写房主地址。
+
 ## 下载与发布
 
 正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.0.0 提供：

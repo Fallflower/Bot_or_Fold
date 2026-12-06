@@ -485,6 +485,7 @@ void applyDemoEnvironment() {
         state.onlineCreate = 1;
         state.joinCode = value;
     }
+
 }
 
 void loadSavedSession() {
@@ -679,8 +680,7 @@ bool startLocalHostForOnline();
 void beginOnline() {
     if (state.onlineConnecting) return;
     state.onlineError.clear();
-    // 本机宿主只能创建房间；加入房间必须选择 Remote。
-    if (state.serverLocal) state.onlineCreate = 0;
+    // 本地加入复用已有服务器，不能另起服务器或覆盖加入意图。
     state.onlineIntent = state.onlineCreate == 0 ? 1 : 2;
     state.onlineIntentSent = false;
     state.onlineShowTable = false;
@@ -692,7 +692,8 @@ void beginOnline() {
         return;
     }
 
-    if (state.serverLocal && !startLocalHostForOnline()) return;
+    if (holdem::gui::startsLocalServer(state.serverLocal, state.onlineCreate == 0)
+        && !startLocalHostForOnline()) return;
 
     std::string host;
     std::uint16_t port = 0;
@@ -1221,8 +1222,8 @@ int setupRowCount() {
     if (!state.onlineSelected) return 7;
     // 在线固定五行：Play mode、Player name、Server、Address、Room action。
     int count = 6;
-    if (state.serverLocal || state.onlineCreate == 0) {
-        // 本机宿主固定创建房间；远程 Create 同样展开四个房间配置行。
+    if (state.onlineCreate == 0) {
+        // 创建房间展开四个配置行；本地和远程加入只显示房间码。
         count += 4;
     } else {
         ++count;
@@ -1398,7 +1399,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                                 .selected(state.serverLocal ? 0 : 1)
                                 .onChange([](int value) {
                                     state.serverLocal = value == 0;
-                                    if (state.serverLocal) state.onlineCreate = 0;
+                                    if (state.serverLocal) state.serverAddress = "127.0.0.1:7777";
                                     state.onlineError.clear();
                                     state.setupScrollOffset = 0.0f;
                                 }).build();
@@ -1411,7 +1412,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     rows.push_back([&](eui::Ui& rowUi, float width) {
                         setupRow(rowUi, metrics, "setup.net.server", tr("Address", "地址"), width,
                                  [&](float controlWidth) {
-                            if (state.serverLocal) {
+                            if (state.serverLocal && state.onlineCreate == 0) {
                                 rowUi.stack("setup.net.local.address")
                                     .size(controlWidth, metrics.controlHeight)
                                     .content([&] {
@@ -1442,32 +1443,16 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     rows.push_back([&](eui::Ui& rowUi, float width) {
                         setupRow(rowUi, metrics, "setup.net.action", tr("Room action", "房间操作"), width,
                                  [&](float controlWidth) {
-                            if (state.serverLocal) {
-                                rowUi.stack("setup.net.local.action")
-                                    .size(controlWidth, metrics.controlHeight)
-                                    .content([&] {
-                                        rowUi.rect("setup.net.local.action.bg")
-                                            .size(controlWidth, metrics.controlHeight)
-                                            .color(kBackground).radius(6.0f)
-                                            .border(1.0f, kBorder).build();
-                                        textAt(rowUi, "setup.net.local.action.text",
-                                               tr("Create room (auto)", "自动创建"), 0.0f, 0.0f,
-                                               controlWidth, metrics.controlHeight,
-                                               metrics.controlFont * 0.82f, kMuted,
-                                               eui::HorizontalAlign::Center);
-                                    }).build();
-                            } else {
-                                components::segmented(rowUi, "setup.net.action.segmented")
-                                    .size(controlWidth, metrics.controlHeight)
-                                    .fontSize(metrics.controlFont)
-                                    .items({tr("Create room", "创建房间"), tr("Join room", "加入房间")})
-                                    .selected(state.onlineCreate)
-                                    .onChange([](int value) {
-                                        state.onlineCreate = value;
-                                        state.onlineError.clear();
-                                        state.setupScrollOffset = 0.0f;
-                                    }).build();
-                            }
+                            components::segmented(rowUi, "setup.net.action.segmented")
+                                .size(controlWidth, metrics.controlHeight)
+                                .fontSize(metrics.controlFont)
+                                .items({tr("Create room", "创建房间"), tr("Join room", "加入房间")})
+                                .selected(state.onlineCreate)
+                                .onChange([](int value) {
+                                    state.onlineCreate = value;
+                                    state.onlineError.clear();
+                                    state.setupScrollOffset = 0.0f;
+                                }).build();
                         });
                     });
 
@@ -1524,7 +1509,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                         });
                     };
 
-                    if (!state.serverLocal && state.onlineCreate == 1) {
+                    if (state.onlineCreate == 1) {
                         rows.push_back([&](eui::Ui& rowUi, float width) {
                             setupRow(rowUi, metrics, "setup.net.code", tr("Room code", "房间码"), width,
                                      [&](float controlWidth) {
@@ -1634,10 +1619,12 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     if (!state.onlineError.empty()) {
                         hint = state.onlineError;
                         hintColor = kRedHover;
-                    } else if (state.serverLocal) {
+                    } else if (state.serverLocal && state.onlineCreate == 0) {
                         hint = tr("A local server starts on this device when you create the room.", "创建房间时将在这台设备启动本地服务器。");
                     } else if (state.onlineCreate == 1) {
-                        hint = tr("Enter the 4-digit room code shared by the room owner.", "输入房主分享的 4 位数字房间码。");
+                        hint = state.serverLocal
+                            ? tr("Join the existing local server; use the owner’s actual port and room code.", "加入本机已有服务器；请填写房主实际端口和房间码。")
+                            : tr("Enter the 4-digit room code shared by the room owner.", "输入房主分享的 4 位数字房间码。");
                     } else {
                         hint = tr("Create a room on the remote server.", "在远程服务器上创建房间。");
                     }
@@ -1648,7 +1635,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
                     components::button(formUi, "setup.start")
                         .size(innerWidth, 52.0f * metrics.scale)
                         .text(state.onlineSelected
-                            ? (state.serverLocal
+                            ? (state.serverLocal && state.onlineCreate == 0
                                 ? tr("Create local room", "创建本地房间")
                                 : (state.onlineCreate == 1
                                     ? tr("Join room", "加入房间") : tr("Create online room", "创建在线房间")))

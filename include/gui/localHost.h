@@ -13,6 +13,12 @@ class Server;
 
 namespace holdem::gui {
 
+// “本地”只决定服务器位置，只有创建操作拥有服务器生命周期。
+// 纯值计算，无资源所有权或前置条件；可并发调用，true 表示需启动宿主。
+constexpr bool startsLocalServer(bool local, bool create) {
+    return local && create;
+}
+
 // 在游戏进程内启动权威服务器，供本机回环客户端和局域网客户端连接。
 // 服务器线程由 Server 自己管理；本类只负责生命周期和地址展示。
 class LocalHost {
