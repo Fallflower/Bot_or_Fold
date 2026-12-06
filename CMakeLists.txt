@@ -264,6 +264,11 @@ if(HOLDEM_BUILD_GUI)
     target_link_libraries(holdem_gui PRIVATE holdem_core holdem_client holdem_server_lib)
     target_compile_options(holdem_gui PRIVATE ${HOLDEM_CXX_FLAGS})
     eui_neo_configure_app(holdem_gui)
+    # EUI-NEO 在非 Debug 配置中关闭 C++ 异常，但 Holdem 的协议头使用
+    # try/throw；AppleClang 会在解析阶段直接报错。EUI 的选项先加入，
+    # 这里随后重新启用异常，保证最后一个选项生效。
+    target_compile_options(holdem_gui PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:-fexceptions>)
     add_custom_command(TARGET holdem_gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory
             "$<TARGET_FILE_DIR:holdem_gui>/assets"
