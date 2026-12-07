@@ -8,6 +8,8 @@
 
 当前正式版本：**v1.0.1**。安装包见 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。
 
+详细操作步骤见 [中文使用手册](docs/user-guide.zh-CN.md)，其中重点说明了 Android 手机热点宿主与建房流程。
+
 ![游戏桌面展示](game_table.png "游戏桌面展示")
 
 ## 为什么选择 Bot or Fold
