@@ -3152,38 +3152,7 @@ void composeGameCanvas(eui::Ui& ui, const eui::Screen& screen, const ControllerV
         .size(screen.width, screen.height)
         .content([&] {
             ui.rect("game.background").size(screen.width, screen.height)
-                .color({0.025f, 0.070f, 0.045f, 1.0f}).build();
-#ifdef __ANDROID__
-            // 双指手势使用特殊 x 标记，避免普通单指滚动改变 Raise。
-            // 该接收层不参与普通点击，只负责在任意位置接收双指滚动。
-            const DecisionRequest& gestureDecision = view.table.decision;
-            if (view.state == ControllerState::WaitingForHuman
-                && hasAction(gestureDecision, RAISE)
-                && gestureDecision.maxRaise > gestureDecision.minRaise) {
-                ui.rect("game.android.raise.gesture")
-                    .size(screen.width, screen.height)
-                    .zIndex(-100).interactive()
-                    .onScroll([minimum = gestureDecision.minRaise,
-                               maximum = gestureDecision.maxRaise](
-                                  const core::ScrollEvent& event) {
-                        constexpr double kAndroidTwoFingerMarker = 7777.0;
-                        const long long markerCount = std::llround(
-                            event.x / kAndroidTwoFingerMarker);
-                        if (markerCount < 1
-                            || std::fabs(event.x
-                                - markerCount * kAndroidTwoFingerMarker) > 0.001
-                            || std::fabs(event.y) <= 0.001) return;
-                        requestFirstRaiseInteractionFullPaint();
-                        const int direction = event.y > 0.0 ? 1 : -1;
-                        const int notches = std::clamp(
-                            static_cast<int>(std::lround(std::fabs(event.y))),
-                            1, action_layout::kRaiseWheelMaxNotches);
-                        state.raiseAmount = raiseAmountFromWheel(
-                            state.raiseAmount, minimum, maximum, direction, notches);
-                    }).build();
-            }
-#endif
-            ui.stack("game.shell")
+                .color({0.025f, 0.070f, 0.045f, 1.0f}).build();            ui.stack("game.shell")
                 .position(shellX, shellY).size(shellWidth, shellHeight)
                 .content([&] {
                     ui.row("game.header")
@@ -3269,6 +3238,46 @@ void composeGameCanvas(eui::Ui& ui, const eui::Screen& screen, const ControllerV
     scheduleBot(view);
 }
 
+void composeAndroidRaiseGesture(eui::Ui& ui, const eui::Screen& screen,
+                                const ControllerView& view) {
+#ifdef __ANDROID__
+    const DecisionRequest& gestureDecision = view.table.decision;
+    if (view.state != ControllerState::WaitingForHuman
+        || !hasAction(gestureDecision, RAISE)
+        || gestureDecision.maxRaise <= gestureDecision.minRaise) {
+        return;
+    }
+    // 双指手势使用特殊 x 标记。接收层放在缩放画布之外并覆盖整个窗口，
+    // 避免父级 scale 变换影响滚动目标的命中测试；普通点击仍由上层控件
+    // 接收，因为该层位于 zIndex -100。
+    ui.rect("game.android.raise.gesture")
+        .size(screen.width, screen.height)
+        .zIndex(-100).interactive()
+        .onScroll([minimum = gestureDecision.minRaise,
+                   maximum = gestureDecision.maxRaise](
+                      const core::ScrollEvent& event) {
+            constexpr double kAndroidTwoFingerMarker = 7777.0;
+            const long long markerCount = std::llround(
+                event.x / kAndroidTwoFingerMarker);
+            if (markerCount < 1
+                || std::fabs(event.x
+                    - markerCount * kAndroidTwoFingerMarker) > 0.001
+                || std::fabs(event.y) <= 0.001) return;
+            requestFirstRaiseInteractionFullPaint();
+            const int direction = event.y > 0.0 ? 1 : -1;
+            const int notches = std::clamp(
+                static_cast<int>(std::lround(std::fabs(event.y))),
+                1, action_layout::kRaiseWheelMaxNotches);
+            state.raiseAmount = raiseAmountFromWheel(
+                state.raiseAmount, minimum, maximum, direction, notches);
+        }).build();
+#else
+    (void)ui;
+    (void)screen;
+    (void)view;
+#endif
+}
+
 void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& view) {
     // 牌桌以 1080 高度为设计基准。手机的逻辑分辨率通常只有 1200x540
     // 左右；若直接按宽度比例排座位，玩家信息板的最小尺寸会压到公共牌
@@ -3278,6 +3287,7 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
         composeGameCanvas(ui, screen, view);
         return;
     }
+    composeAndroidRaiseGesture(ui, screen, view);
     // 以高度为基准缩放，并按窗口宽高比扩展设计画布，避免手机 20:9
     // 屏幕出现左右黑边，同时让页眉、页脚和牌桌一起等比缩小。
     const float availableHeight = std::max(
