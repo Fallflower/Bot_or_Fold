@@ -892,6 +892,14 @@ float fitTextFont(const std::string& text, float maxWidth,
     return std::max(minimum, desired * maxWidth / measured);
 }
 
+// 按钮文字优先顶满高度，再按按钮可用宽度收缩，避免中文长标签越界。
+float buttonFontFor(const std::string& text, float width, float height) {
+    const float horizontalPadding = std::min(12.0f, width * 0.08f);
+    const float maxByHeight = std::max(14.0f, height * 0.72f);
+    return fitTextFont(text, std::max(1.0f, width - horizontalPadding),
+                       maxByHeight, 12.0f);
+}
+
 bool hasAction(const DecisionRequest& decision, ACTION action) {
     return std::find(decision.legalActions.begin(), decision.legalActions.end(), action)
         != decision.legalActions.end();
@@ -2998,24 +3006,30 @@ void humanActions(eui::Ui& ui, const ControllerView& view, float width) {
         .alignItems(eui::Align::CENTER).justifyContent(eui::Align::CENTER)
         .content([&] {
             text(ui, "game.action.prompt", tr("Your action", "你的行动"), 124.0f, 52.0f, 18.0f, kGold);
+            const std::string foldLabel = tr("Fold", "弃牌");
+            const std::string callLabel = decision.chipsToCall == 0
+                ? tr("Check", "过牌")
+                : tr("Call ", "跟注 ") + std::to_string(decision.chipsToCall);
+            const std::string raiseLabel = state.raiseAmount == decision.maxRaise
+                ? tr("All-in", "全下")
+                : tr("Raise ", "加注 ") + std::to_string(state.raiseAmount);
             components::button(ui, "game.action.fold")
-                .size(112.0f, 52.0f).text(tr("Fold", "弃牌")).fontSize(18.0f).radius(6.0f)
+                .size(112.0f, 52.0f).text(foldLabel)
+                .fontSize(buttonFontFor(foldLabel, 112.0f, 52.0f)).radius(6.0f)
                 .colors(kRed, kRedHover, kRedPressed).disabled(!canFold)
                 .onClick([] { activeFrontend().submitHumanAction({FOLD, 0}); }).build();
             components::button(ui, "game.action.call")
                 .size(150.0f, 52.0f)
-                .text(decision.chipsToCall == 0
-                    ? tr("Check", "过牌") : tr("Call ", "跟注 ") + std::to_string(decision.chipsToCall))
-                .fontSize(18.0f)
+                .text(callLabel)
+                .fontSize(buttonFontFor(callLabel, 150.0f, 52.0f))
                 .radius(6.0f).colors(kGreen, kGreenHover, kGreenPressed)
                 .disabled(!canCall)
                 .onClick([] { activeFrontend().submitHumanAction({CALL, 0}); }).build();
             composeRaiseSlider(ui, decision, canRaise, raiseControlWidth);
             components::button(ui, "game.action.raise")
                 .size(150.0f, 52.0f)
-                .text(state.raiseAmount == decision.maxRaise
-                    ? tr("All-in", "全下") : tr("Raise ", "加注 ") + std::to_string(state.raiseAmount))
-                .fontSize(18.0f)
+                .text(raiseLabel)
+                .fontSize(buttonFontFor(raiseLabel, 150.0f, 52.0f))
                 .radius(6.0f).colors(kGold, kGoldHover, kGoldPressed)
                 .disabled(!canRaise)
                 .onClick([] { activeFrontend().submitHumanAction({RAISE, state.raiseAmount}); }).build();
@@ -3062,18 +3076,20 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
         ui.stack("game.round.actions")
             .size(width, 64.0f)
             .content([&] {
+                const std::string nextLabel = tr("Next hand", "下一手");
+                const std::string roomLabel = tr("Room", "房间");
                 if (canNext) {
                     components::button(ui, "game.round.next")
                         .position(nextX, 0.0f)
-                        .size(180.0f, 52.0f).text(tr("Next hand", "下一手"))
-                        .fontSize(17.0f).radius(6.0f)
+                        .size(180.0f, 52.0f).text(nextLabel)
+                        .fontSize(buttonFontFor(nextLabel, 180.0f, 52.0f)).radius(6.0f)
                         .colors(kGreen, kGreenHover, kGreenPressed)
                         .onClick([] { remote.nextHand(); }).build();
                 }
                 components::button(ui, "game.round.room")
                     .position(roomX, 0.0f)
-                    .size(160.0f, 52.0f).text(tr("Room", "房间"))
-                    .fontSize(17.0f).radius(6.0f)
+                    .size(160.0f, 52.0f).text(roomLabel)
+                    .fontSize(buttonFontFor(roomLabel, 160.0f, 52.0f)).radius(6.0f)
                     .theme(components::theme::dark(), false)
                     .onClick([] {
                         state.onlineShowTable = false;
@@ -3100,10 +3116,11 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
                     .fontSize(16.0f).lineHeight(20.0f).color(kGold)
                     .verticalAlign(eui::VerticalAlign::Center).build();
             } else {
+                const std::string nextLabel = tr("Next round", "下一局");
                 components::button(ui, "game.round.next")
                     .position(nextX, 0.0f)
-                    .size(180.0f, 52.0f).text(tr("Next round", "下一局"))
-                    .fontSize(17.0f).radius(6.0f)
+                    .size(180.0f, 52.0f).text(nextLabel)
+                    .fontSize(buttonFontFor(nextLabel, 180.0f, 52.0f)).radius(6.0f)
                     .colors(kGreen, kGreenHover, kGreenPressed)
                     .onClick(nextRound).build();
                 ui.text("game.round.done").position(statusX, 0.0f)
@@ -3165,11 +3182,13 @@ void composeGameCanvas(eui::Ui& ui, const eui::Screen& screen, const ControllerV
                                 .content([&] {
                                     text(ui, "game.title", "Bot or Fold", innerWidth * 0.32f,
                                          42.0f, 36.0f);
+                                    const std::string headerAction = state.onlineActive
+                                        ? tr("Room", "房间") : tr("Table setup", "牌桌设置");
                                     components::button(ui, "game.header.setup")
                                         .position(0.0f, 44.0f)
                                         .size(180.0f, 44.0f)
-                                        .text(state.onlineActive ? tr("Room", "房间") : tr("Table setup", "牌桌设置"))
-                                        .fontSize(18.0f)
+                                        .text(headerAction)
+                                        .fontSize(buttonFontFor(headerAction, 180.0f, 44.0f))
                                         .radius(6.0f)
                                         .theme(components::theme::dark(), false)
                                         .onClick(returnToSetup).build();
