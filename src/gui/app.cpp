@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -52,8 +53,12 @@ constexpr eui::Color kGoldPressed{0.70f, 0.49f, 0.12f, 1.0f};
 // Android 是 edge-to-edge 绘制，y=18 会落在系统状态栏后面；下移
 // 到状态栏下方，保证断线提示的文字完整可见。
 constexpr float kOnlineStatusTop = 56.0f;
+constexpr float kGameSafeTop = 56.0f;
+constexpr float kGameSafeBottom = 24.0f;
 #else
 constexpr float kOnlineStatusTop = 18.0f;
+constexpr float kGameSafeTop = 0.0f;
+constexpr float kGameSafeBottom = 0.0f;
 #endif
 
 #if defined(__ANDROID__)
@@ -97,6 +102,9 @@ constexpr float kSeatMinWidth = 100.0f;
 constexpr float kSeatMaxWidth = 500.0f;
 // 增大该值会增加整个玩家信息框的高度。
 constexpr float kSeatHeightToWidth = 0.56f;
+// 宽屏上按宽度比例得到的座位可能过高，挤压公共牌；限制座位高度
+// 最多占牌桌区域的 28%，宽度随高度等比收缩。
+constexpr float kSeatMaxHeightRatio = 0.28f;
 
 // 玩家围绕桌面的椭圆半径。数值越大，玩家框越靠近窗口边缘。
 constexpr float kSeatRadiusXRatio = 0.39f;
@@ -1269,6 +1277,20 @@ float setupFormHeight(const SetupMetrics& metrics, float formWidth,
         + 8.0f;
 }
 
+void startOfflineGame() {
+    GameConfig config;
+    config.playerName = state.playerName;
+    config.playerCount = state.playerCount;
+    config.initialChips = state.initialChips;
+    config.humanPlayerIndex = state.humanPlayerIndex;
+    config.mode = state.mode == 0 ? GameMode::Standard : GameMode::ShortDeck;
+    if (controller.startGame(config)) {
+        state.decisionPlayer = -1;
+        holdem::gui::requestPresentation(
+            holdem::gui::Presentation::Game, kTableWidth, kTableHeight);
+    }
+}
+
 void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
     // A merely non-portrait window is not wide enough for two columns once
     // controls and fonts are enlarged. Near-square windows use portrait flow.
@@ -1328,17 +1350,7 @@ void composeSetup(eui::Ui& ui, const eui::Screen& screen) {
             beginOnline();
             return;
         }
-        GameConfig config;
-        config.playerName = state.playerName;
-        config.playerCount = state.playerCount;
-        config.initialChips = state.initialChips;
-        config.humanPlayerIndex = state.humanPlayerIndex;
-        config.mode = state.mode == 0 ? GameMode::Standard : GameMode::ShortDeck;
-        if (controller.startGame(config)) {
-            state.decisionPlayer = -1;
-            holdem::gui::requestPresentation(
-                holdem::gui::Presentation::Game, kTableWidth, kTableHeight);
-        }
+        startOfflineGame();
     };
 
     auto composeForm = [&](eui::Ui& formUi, float formWidth, float formHeight,
@@ -2732,11 +2744,19 @@ void composeTableStage(eui::Ui& ui, const ControllerView& view,
             const float potCenterY = communityCardsY + communityCardHeight
                 + communityCardHeight * table_layout::kPotBadgeGapRatio
                 + potBadgeHeight * 0.5f;
+            const float potBadgeBottom = communityCardsY + communityCardHeight
+                + communityCardHeight * table_layout::kPotBadgeGapRatio
+                + potBadgeHeight;
             const int count = static_cast<int>(view.table.players.size());
-            const float seatWidth = std::clamp(
-                width * (count >= table_layout::kCrowdedPlayerCount
+            const float ratioWidth = width
+                * (count >= table_layout::kCrowdedPlayerCount
                     ? table_layout::kCrowdedSeatWidthRatio
-                    : table_layout::kNormalSeatWidthRatio),
+                    : table_layout::kNormalSeatWidthRatio);
+            const float heightLimitedWidth = height
+                * table_layout::kSeatMaxHeightRatio
+                / table_layout::kSeatHeightToWidth;
+            const float seatWidth = std::clamp(
+                std::min(ratioWidth, heightLimitedWidth),
                 table_layout::kSeatMinWidth,
                 table_layout::kSeatMaxWidth);
             const float seatHeight = seatWidth * table_layout::kSeatHeightToWidth;
@@ -2781,9 +2801,15 @@ void composeTableStage(eui::Ui& ui, const ControllerView& view,
                 const float seatX = std::clamp(
                     centerX + radiusX * std::cos(angle) - seatWidth * 0.5f + offsetX,
                     2.0f, width - seatWidth - 2.0f);
-                const float seatY = std::clamp(
+                float seatY = std::clamp(
                     centerY + radiusY * std::sin(angle) - seatHeight * 0.5f + offsetY,
                     2.0f, height - seatHeight - 2.0f);
+                // 底部本人座位位于牌桌正下方；小屏上它可能盖住底池徽章，
+                // 将本人座位压到徽章下方，其他座位保持椭圆布局。
+                if (relative == 0) {
+                    seatY = std::min(height - seatHeight - 2.0f,
+                                     std::max(seatY, potBadgeBottom + 6.0f));
+                }
                 float actionTimeFraction = -1.0f;
                 if (state.onlineActive && player.human
                     && view.state == ControllerState::WaitingForHuman) {
@@ -3088,7 +3114,7 @@ void roundActions(eui::Ui& ui, const ControllerView& view, float width) {
         }).build();
 }
 
-void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& view) {
+void composeGameCanvas(eui::Ui& ui, const eui::Screen& screen, const ControllerView& view) {
     if (screen.width <= screen.height) {
         ui.stack("game.orientation.pending")
             .size(screen.width, screen.height)
@@ -3241,6 +3267,42 @@ void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& v
         }).build();
 
     scheduleBot(view);
+}
+
+void composeGame(eui::Ui& ui, const eui::Screen& screen, const ControllerView& view) {
+    // 牌桌以 1080 高度为设计基准。手机的逻辑分辨率通常只有 1200x540
+    // 左右；若直接按宽度比例排座位，玩家信息板的最小尺寸会压到公共牌
+    // 区域。小屏时整体缩放设计画布，保持所有元素的比例和间距。
+    constexpr float kDesignHeight = 1080.0f;
+    if (screen.width <= screen.height) {
+        composeGameCanvas(ui, screen, view);
+        return;
+    }
+    // 以高度为基准缩放，并按窗口宽高比扩展设计画布，避免手机 20:9
+    // 屏幕出现左右黑边，同时让页眉、页脚和牌桌一起等比缩小。
+    const float availableHeight = std::max(
+        1.0f, screen.height - kGameSafeTop - kGameSafeBottom);
+    const float scale = availableHeight / kDesignHeight;
+    const float designWidth = std::max(1.0f, screen.width / scale);
+    if (std::fabs(scale - 1.0f) < 0.001f
+        && std::fabs(designWidth - screen.width) < 0.5f
+        && kGameSafeTop <= 0.0f) {
+        composeGameCanvas(ui, screen, view);
+        return;
+    }
+    const float scaledWidth = designWidth * scale;
+    const float scaledHeight = kDesignHeight * scale;
+    const float x = (screen.width - scaledWidth) * 0.5f;
+    const float y = kGameSafeTop + (availableHeight - scaledHeight) * 0.5f;
+    ui.rect("game.scaled.background")
+        .size(screen.width, screen.height)
+        .color({0.025f, 0.070f, 0.045f, 1.0f}).build();
+    ui.stack("game.scaled")
+        .position(x, y).size(designWidth, kDesignHeight)
+        .scale(scale).transformOrigin(0.0f, 0.0f)
+        .content([&] {
+            composeGameCanvas(ui, eui::Screen{designWidth, kDesignHeight}, view);
+        }).build();
 }
 
 void composeOnlineStatusOverlay(eui::Ui& ui, const eui::Screen& screen) {
