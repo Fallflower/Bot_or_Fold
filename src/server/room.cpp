@@ -212,6 +212,24 @@ void Room::leave(PlayerId playerId) {
     sendState();
 }
 
+void Room::autoSeatOwner() {
+    if (seatOf(ownerId_) >= 0) return;
+    const auto ownerName = members_.find(ownerId_);
+    if (ownerName == members_.end()) return;
+    for (Seat& seat : seats_) {
+        if (seat.playerId != kNoPlayer) continue;
+        seat.playerId = ownerId_;
+        seat.name = ownerName->second;
+        seat.ready = true;
+        seat.connected = true;
+        seat.isBot = false;
+        seat.sittingOut = false;
+        seat.chips = config_.startingChips;
+        seat.disconnectedAt.reset();
+        return;
+    }
+}
+
 void Room::sit(PlayerId playerId, int seatIndex) {
     requireMember(playerId);
     requireSeatingPhase();
@@ -356,6 +374,7 @@ void Room::startGame(PlayerId playerId) {
             protocol::ErrorCode::InvalidRoomState,
             "the room is not waiting to start");
     }
+    prepareExplicitStart();
     startHand(now());
 }
 
@@ -372,6 +391,7 @@ void Room::nextHand(PlayerId playerId) {
             "the current hand has not settled");
     }
     phase_ = protocol::RoomPhase::Waiting;
+    prepareExplicitStart();
     startHand(now());
 }
 
@@ -418,6 +438,11 @@ void Room::fillBots() {
 }
 
 bool Room::canStart() const {
+    const Seat* owner = seatAt(ownerId_);
+    if (owner == nullptr || !owner->connected || !owner->ready
+        || owner->sittingOut || owner->chips < kBigBlind) {
+        return false;
+    }
     int humans = 0;
     for (const Seat& seat : seats_) {
         if (seat.playerId == kNoPlayer || seat.isBot) continue;
@@ -426,6 +451,57 @@ bool Room::canStart() const {
         if (!seat.connected || !seat.ready || seat.chips < kBigBlind) return false;
     }
     return humans >= 2;
+}
+
+void Room::prepareExplicitStart() {
+    const Room& self = *this;
+    const Seat* owner = self.seatAt(ownerId_);
+    if (owner == nullptr || !owner->connected || !owner->ready
+        || owner->sittingOut || owner->chips < kBigBlind) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "the room owner must be seated and ready");
+    }
+
+    int readyHumans = 0;
+    std::vector<PlayerId> removed;
+    for (const auto& member : members_) {
+        const PlayerId playerId = member.first;
+        if (playerId == ownerId_) {
+            ++readyHumans;
+            continue;
+        }
+        const Seat* seat = self.seatAt(playerId);
+        if (seat != nullptr && seat->sittingOut) {
+            // 坐出玩家保留在房间中，等待手动重买。
+            continue;
+        }
+        if (seat == nullptr || !seat->connected || !seat->ready
+            || seat->chips < kBigBlind) {
+            removed.push_back(playerId);
+            continue;
+        }
+        ++readyHumans;
+    }
+    if (readyHumans < 2) {
+        throw protocol::ProtocolError(
+            protocol::ErrorCode::InvalidRoomState,
+            "at least two connected, ready players are required");
+    }
+    for (PlayerId playerId : removed) {
+        removeMemberForStart(playerId);
+    }
+}
+
+void Room::removeMemberForStart(PlayerId playerId) {
+    const int index = seatOf(playerId);
+    if (index >= 0) {
+        clearSeat(index);
+    }
+    members_.erase(playerId);
+    disconnectedMembers_.erase(playerId);
+    chipStacks_.erase(playerId);
+    cooldowns_.erase(playerId);
 }
 
 void Room::startHand(TimePoint now) {
@@ -697,6 +773,15 @@ protocol::RoomState Room::state() const {
         view.sittingOut = seat.sittingOut;
         state.seats.push_back(std::move(view));
     }
+    return state;
+}
+
+protocol::RoomState Room::removedState() const {
+    protocol::RoomState state;
+    state.roomCode = code_;
+    state.ownerId = kNoPlayer;
+    state.phase = protocol::RoomPhase::Closed;
+    state.config = config_;
     return state;
 }
 

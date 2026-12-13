@@ -116,7 +116,7 @@ int main() {
     // 房主建房。
     protocol::RoomConfig config;
     config.mode = GameMode::Standard;
-    config.maxSeats = 3;
+    config.maxSeats = 4;
     config.startingChips = 200;
     config.fillWithBots = false;
     lobby.handle(1, protocol::makeMessage(
@@ -132,12 +132,20 @@ int main() {
         assert(std::isdigit(static_cast<unsigned char>(ch)) != 0);
     }
     assert(roomState.ownerId == alice.playerId);
+    assert(roomState.seats.size() == 1);
+    assert(roomState.seats[0].playerId == alice.playerId);
+    assert(roomState.seats[0].ready);
 
     // 另外两人加入。
     lobby.handle(2, protocol::makeMessage(protocol::message_type::joinRoom,
                                           protocol::JoinRoom{roomCode}, "join2"));
     lobby.handle(3, protocol::makeMessage(protocol::message_type::joinRoom,
                                           protocol::JoinRoom{roomCode}, "join3"));
+    lobby.handle(7, protocol::makeMessage(protocol::message_type::hello,
+                                          protocol::Hello{"1.0.0", "Dave"},
+                                          "h7"));
+    lobby.handle(7, protocol::makeMessage(protocol::message_type::joinRoom,
+                                          protocol::JoinRoom{roomCode}, "join7"));
     assert(lobby.roomCount() == 1);
 
     // 入座与准备。
@@ -170,6 +178,14 @@ int main() {
     assert(firstView.meta.roomCode == roomCode);
     assert(firstView.meta.handId >= 1);
     assert(firstView.table.players.size() == 3);
+
+    // 未入座的 Dave 被移除，并收到 Closed 房间终态，而不是牌桌视图。
+    const protocol::RoomState evicted =
+        parseLast<protocol::RoomState>(outbox, 7,
+                                       protocol::message_type::roomState);
+    assert(evicted.phase == protocol::RoomPhase::Closed);
+    assert(evicted.roomCode == roomCode);
+    assert(outbox.last(7, protocol::message_type::tableView) == nullptr);
 
     // 找到一个非行动玩家，发送动作应被拒绝；动作必须带当前 turnSeq。
     std::uint64_t nonActiveConnection = 0;

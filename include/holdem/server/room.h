@@ -40,6 +40,10 @@ public:
     // 房间成员（含未入座）操作。
     void join(PlayerId playerId, const std::string& name);
     void leave(PlayerId playerId);
+    // 建房后把房主放到第一个空座并设为已准备；不会自动发送 room_state。
+    void autoSeatOwner();
+    // 被开局移除的成员收到的终态视图。
+    protocol::RoomState removedState() const;
 
     // 入座/换座：未准备玩家可在 Waiting/Settled 阶段换到空座位；
     // 每次成功入座或换座后 1s 内不可再次操作。
@@ -91,6 +95,9 @@ private:
     void clearSeat(int index);
     void fillBots();
     bool canStart() const;
+    // 房主显式开局前校验房主状态，并移除未入座/未准备/未连接的成员。
+    void prepareExplicitStart();
+    void removeMemberForStart(PlayerId playerId);
     void startHand(TimePoint now);
     void onTableSettled(const TableResult& result);
     void sendState();

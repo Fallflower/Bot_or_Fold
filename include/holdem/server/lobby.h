@@ -67,6 +67,7 @@ private:
     void joinRoom(Session& session, const protocol::JoinRoom& message,
                   const std::string& requestId);
     void leaveCurrentRoom(Session& session);
+    void reconcileRoomMembers(Room& room);
     Room* roomFor(const Session& session) const;
     void sendToPlayer(PlayerId playerId, const protocol::Envelope& envelope);
     void sendToConnection(std::uint64_t connectionId,

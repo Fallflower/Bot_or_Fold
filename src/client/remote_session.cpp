@@ -153,7 +153,8 @@ void RemoteSession::Impl::onMessage(
                 pendingRoom = room;
             } else {
                 pendingRoom.reset();
-                if (state.roomCode != room.roomCode) {
+                if (state.roomCode != room.roomCode
+                    || room.phase == protocol::RoomPhase::Closed) {
                     state.table.reset();
                     state.handResult.reset();
                     actionDeadline = {};

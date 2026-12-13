@@ -208,6 +208,55 @@ int main() {
         assert(room.seatOf(2) == 2);
     }
 
+    // 房主建房自动入座并准备；未入座/未准备不能开局；
+    // 显式开局会移除未准备、未入座和未连接的成员。
+    {
+        TestRoom test(9);
+        Room& room = *test.room;
+        room.autoSeatOwner();
+        assert(room.seatOf(1) == 0);
+        const protocol::RoomState autoSeated = room.state();
+        assert(autoSeated.seats.size() == 1);
+        assert(autoSeated.seats[0].playerId == 1);
+        assert(autoSeated.seats[0].ready);
+
+        room.setReady(1, false);
+        expectError(protocol::ErrorCode::InvalidRoomState,
+                    "owner not ready", [&] { room.startGame(1); });
+        test.clock.advance(std::chrono::milliseconds(2000));
+        room.setReady(1, true);
+        test.clock.advance(std::chrono::milliseconds(1000));
+        room.setReady(1, false);
+        room.stand(1);
+        expectError(protocol::ErrorCode::InvalidRoomState,
+                    "owner not seated", [&] { room.startGame(1); });
+
+        // 重新入座；Bob/Eve 已准备，Carol 未入座，Dave 已入座但未准备。
+        room.sit(1, 0);
+        test.clock.advance(std::chrono::milliseconds(2000));
+        room.setReady(1, true);
+        room.join(2, "Bob");
+        room.sit(2, 1);
+        room.setReady(2, true);
+        room.join(3, "Carol");
+        room.join(4, "Dave");
+        room.sit(4, 2);
+        room.join(5, "Eve");
+        room.sit(5, 3);
+        room.setReady(5, true);
+
+        room.startGame(1);
+        assert(room.phase() == protocol::RoomPhase::InHand);
+        assert(!room.hasMember(3));
+        assert(!room.hasMember(4));
+        assert(room.hasMember(2));
+        assert(room.hasMember(5));
+        const protocol::TableView view = lastTableView(test.outbox, 2);
+        assert(view.table.players.size() == 3);
+        assert(test.outbox.last(3, protocol::message_type::tableView) == nullptr);
+        assert(test.outbox.last(4, protocol::message_type::tableView) == nullptr);
+    }
+
     // 开局条件：至少两名已准备且连接的真人；只有房主可以开始。
     {
         TestRoom test(9);

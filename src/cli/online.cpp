@@ -837,7 +837,8 @@ std::vector<UiEntry> buildMenu(const client::RemoteView& view) {
         } else {
             entries.push_back({next++, UiAction::Unready, tr("Unready", "取消准备")});
         }
-        if (room.ownerId == view.playerId) {
+        // 房主必须先入座并准备；未准备成员会在开局时被服务器移除。
+        if (room.ownerId == view.playerId && ready) {
             if (room.phase == protocol::RoomPhase::Waiting) {
                 entries.push_back({next++, UiAction::Start, tr("Start game", "开始游戏")});
             } else if (room.phase == protocol::RoomPhase::Settled) {

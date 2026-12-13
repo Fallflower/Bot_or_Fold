@@ -428,13 +428,20 @@ bool isRoomOwner(const holdem::client::RemoteView& view) {
 }
 
 bool roomCanStart(const holdem::protocol::RoomState& room) {
-    int humans = 0;
+    // 房主必须入座并准备；其他未准备/未入座的成员会在开局时被移除，
+    // 因此只需要计算已准备且已连接的真人数量。
+    const holdem::protocol::RoomSeat* owner = nullptr;
+    int readyHumans = 0;
     for (const holdem::protocol::RoomSeat& seat : room.seats) {
+        if (seat.playerId == room.ownerId) owner = &seat;
         if (seat.isBot || seat.sittingOut) continue;
-        ++humans;
-        if (!seat.connected || !seat.ready) return false;
+        if (seat.connected && seat.ready) ++readyHumans;
     }
-    return humans >= 2;
+    if (owner == nullptr || !owner->connected || !owner->ready
+        || owner->sittingOut) {
+        return false;
+    }
+    return readyHumans >= 2;
 }
 
 std::string roomPhaseText(holdem::protocol::RoomPhase phase) {

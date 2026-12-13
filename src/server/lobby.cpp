@@ -256,7 +256,13 @@ void Lobby::dispatch(std::uint64_t connectionId, Session& session,
     if (type == protocol::message_type::startGame) {
         (void)protocol::parsePayload<protocol::StartGame>(
             envelope, protocol::message_type::startGame);
-        room->startGame(session.id);
+        try {
+            room->startGame(session.id);
+        } catch (...) {
+            reconcileRoomMembers(*room);
+            throw;
+        }
+        reconcileRoomMembers(*room);
         return;
     }
     if (type == protocol::message_type::rebuy) {
@@ -287,7 +293,13 @@ void Lobby::dispatch(std::uint64_t connectionId, Session& session,
                 protocol::ErrorCode::RoomNotFound,
                 "next_hand references a different room");
         }
-        room->nextHand(session.id);
+        try {
+            room->nextHand(session.id);
+        } catch (...) {
+            reconcileRoomMembers(*room);
+            throw;
+        }
+        reconcileRoomMembers(*room);
         return;
     }
     if (type == protocol::message_type::ping) {
@@ -337,6 +349,7 @@ void Lobby::createRoom(Session& session,
             sendToPlayer(playerId, envelope);
         },
         now_);
+    room->autoSeatOwner();
 
     leaveCurrentRoom(session);
     Room* roomPtr = room.get();
@@ -371,6 +384,19 @@ void Lobby::joinRoom(Session& session, const protocol::JoinRoom& message,
     leaveCurrentRoom(session);
     target->second->join(session.id, session.nickname);
     session.roomCode = message.roomCode;
+}
+
+void Lobby::reconcileRoomMembers(Room& room) {
+    for (auto& entry : sessions_) {
+        Session& session = entry.second;
+        if (session.roomCode != room.code()) continue;
+        if (room.hasMember(entry.first)) continue;
+        session.roomCode.clear();
+        sendToPlayer(
+            entry.first,
+            protocol::makeMessage(protocol::message_type::roomState,
+                                  room.removedState()));
+    }
 }
 
 void Lobby::leaveCurrentRoom(Session& session) {
