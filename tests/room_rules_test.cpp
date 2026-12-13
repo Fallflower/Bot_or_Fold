@@ -290,6 +290,21 @@ int main() {
                     "start during hand", [&] { room.startGame(1); });
     }
 
+    // 手牌进行中断线不应破坏房间调度；超过重连宽限后由 tick 清理。
+    {
+        TestRoom test(4);
+        Room& room = *test.room;
+        room.autoSeatOwner();
+        room.join(2, "Bob");
+        room.sit(2, 1);
+        room.setReady(2, true);
+        room.startGame(1);
+        room.disconnect(2);
+        test.clock.advance(std::chrono::seconds(61));
+        room.tick(test.clock.value);
+        assert(room.phase() != protocol::RoomPhase::Closed);
+    }
+
     // 2–9 人均可开局，9 人桌必须真正创建 9 个座位。
     {
         TestRoom test(9);

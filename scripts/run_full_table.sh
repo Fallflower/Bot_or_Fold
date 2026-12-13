@@ -240,14 +240,24 @@ echo "日志及独立设置：$RUN_DIR"
 [[ "$SMOKE_TEST" -eq 1 ]] && exit 0
 
 echo "Ctrl+C 结束本次测试。"
+# 关闭单个客户端是有效的稳定性测试场景：保留服务器和其他客户端，
+# 不要因为某个 GUI/CLI 退出就把整场联调结束。
+declare -A reported_closed=()
 while kill -0 "$SERVER_PID" 2>/dev/null; do
     for pid in "${GUI_PIDS[@]}"; do
-        kill -0 "$pid" 2>/dev/null || { echo "GUI 已关闭，本次测试结束。"; exit 0; }
+        if ! kill -0 "$pid" 2>/dev/null && [[ -z "${reported_closed[$pid]:-}" ]]; then
+            reported_closed[$pid]=1
+            echo "GUI 已关闭（PID $pid），服务器和其他客户端继续运行。"
+        fi
     done
     for file in "$RUN_DIR"/cli-*.pid; do
-        read -r pid < "$file"
-        kill -0 "$pid" 2>/dev/null || { echo "CLI 已关闭，本次测试结束。"; exit 0; }
+        read -r pid < "$file" || continue
+        if ! kill -0 "$pid" 2>/dev/null && [[ -z "${reported_closed[$pid]:-}" ]]; then
+            reported_closed[$pid]=1
+            echo "CLI 已关闭（PID $pid），服务器和其他客户端继续运行。"
+        fi
     done
     sleep 1
 done
+echo "服务器已退出。"
 exit 1
