@@ -214,6 +214,8 @@ struct UiState {
     int humanPlayerIndex = 5;
     int mode = 0;
     int raiseAmount = 0;
+    float raiseDragStartValue = 0.0f;
+    float raiseDragWidth = 1.0f;
     int decisionPlayer = -1;
     int decisionStreet = -1;
     int decisionToCall = -1;
@@ -2902,13 +2904,12 @@ void composeRaiseSlider(eui::Ui& ui, const DecisionRequest& decision,
         14.0f, height * action_layout::kRaiseSliderKnobHeightRatio);
     const bool adjustable = maximum > minimum;
 
+    const float knobTravel = std::max(0.0f, width - knobSize);
+    const float knobX = std::clamp(
+        width * value - knobSize * 0.5f, 0.0f, knobTravel);
+
     ui.stack(id)
         .size(width, height)
-        .sliderState(id, value, width, knobSize,
-            [minimum, maximum](float nextValue) {
-                requestFirstRaiseInteractionFullPaint();
-                state.raiseAmount = raiseAmountFromSlider(nextValue, minimum, maximum);
-            })
         .content([&] {
             // 非线性映射提示：阶梯和滑轨完全等宽。每一级高度使用与数值
             // 映射相同的幂函数，因此左侧缓慢、右侧陡峭；颜色同步由浅至深。
@@ -2950,13 +2951,11 @@ void composeRaiseSlider(eui::Ui& ui, const DecisionRequest& decision,
                 .color(kSurfaceRaised).radius(trackHeight * 0.5f).build();
             ui.rect(id + ".fill")
                 .position(0.0f, trackY).size(width * value, trackHeight)
-                .color(kGold).radius(trackHeight * 0.5f)
-                .sliderFillFrom(id).build();
+                .color(kGold).radius(trackHeight * 0.5f).build();
             ui.rect(id + ".knob")
-                .position(0.0f, trackY + (trackHeight - knobSize) * 0.5f)
+                .position(knobX, trackY + (trackHeight - knobSize) * 0.5f)
                 .size(knobSize, knobSize).color(kText).radius(knobSize * 0.5f)
-                .shadow(10.0f, 0.0f, 3.0f, {0.82f, 0.60f, 0.17f, 0.24f})
-                .sliderKnobFrom(id).build();
+                .shadow(10.0f, 0.0f, 3.0f, {0.82f, 0.60f, 0.17f, 0.24f}).build();
 
             const float labelY = height * 0.52f;
             const float labelHeight = height * 0.45f;
@@ -2978,7 +2977,30 @@ void composeRaiseSlider(eui::Ui& ui, const DecisionRequest& decision,
             if (adjustable) {
                 ui.rect(id + ".hit")
                     .size(width, height).color({0.0f, 0.0f, 0.0f, 0.0f})
-                    .zIndex(10).interactive().sliderInputFrom(id)
+                    .zIndex(10).interactive()
+                    .onPress([minimum, maximum](const core::PointerEvent& event,
+                                                const core::Rect& bounds) {
+                        if (bounds.width <= 0.0f) return;
+                        const float position = std::clamp(
+                            static_cast<float>((event.x - bounds.x) / bounds.width),
+                            0.0f, 1.0f);
+                        state.raiseDragStartValue = position;
+                        state.raiseDragWidth = bounds.width;
+                        requestFirstRaiseInteractionFullPaint();
+                        state.raiseAmount = raiseAmountFromSlider(
+                            position, minimum, maximum);
+                    })
+                    .onDrag([minimum, maximum](const core::dsl::DragEvent& event) {
+                        if (state.raiseDragWidth <= 0.0f) return;
+                        const float position = std::clamp(
+                            state.raiseDragStartValue
+                                + static_cast<float>(event.totalX)
+                                    / state.raiseDragWidth,
+                            0.0f, 1.0f);
+                        requestFirstRaiseInteractionFullPaint();
+                        state.raiseAmount = raiseAmountFromSlider(
+                            position, minimum, maximum);
+                    })
                     .onScroll([minimum, maximum](const core::ScrollEvent& event) {
                         if (std::fabs(event.y) <= 0.001) return;
                         requestFirstRaiseInteractionFullPaint();
