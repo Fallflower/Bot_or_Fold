@@ -48,6 +48,24 @@ struct gameInfo {
     HandType<NumT> handType;  // 当前玩家的牌型
     std::vector<ACTION> legalActions;  // 合法操作列表
     int raiseCount;                      // 当前街的加注次数
+
+    // —— 基线策略（BotPlayer）需要的扩展上下文 ——
+    int minRaise = 0;                  // 最小合法加注额（本次投入筹码）
+    int maxRaise = 0;                  // 最大合法加注额（剩余筹码）
+    int currentBet = 0;                // 当前街最高投入（commit[stateCode]）
+    int committedThisStreet = 0;       // 自己当前街已投入筹码
+    int limpers = 0;                   // 翻前已平跟/补齐入池的人数
+    int nonFoldedPlayers = 0;          // 含自己在内的未弃牌人数
+    int playersBehind = 0;             // 静态翻前位置：身后座位数（BTN=2, SB=1, BB=0）
+    int effectiveStack = 0;            // 未弃牌玩家中最小的剩余筹码
+    double effectiveStackBB = 0.0;     // 手牌起始有效筹码 / 大盲
+    double spr = 0.0;                  // 有效剩余筹码 / 当前底池
+    bool inPosition = false;           // 翻后是否相对未弃牌对手最后行动
+    bool isPreflopAggressor = false;   // 自己是否为最后翻前加注者
+    int preflopAggressorBehind = -1;   // 最后翻前加注者的 playersBehind
+    bool facingAllIn = false;          // 当前面对的最后下注/加注来自 all-in 玩家
+    int bigBlind = 2;
+    int smallBlind = 1;
 };
 
 template<typename NumT = CARDNUM>

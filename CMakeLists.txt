@@ -42,6 +42,7 @@ set(HOLDEM_CORE_SOURCES
     src/player.cpp
     src/humanPlayer.cpp
     src/botPlayer.cpp
+    src/baselineRanges.cpp
     src/game.cpp
     src/gameController.cpp
     src/position.cpp
@@ -407,6 +408,11 @@ if(BUILD_TESTING)
     target_compile_options(bot_overflow_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME bot_overflow COMMAND bot_overflow_test)
 
+    add_executable(baseline_policy_test tests/baseline_policy_test.cpp)
+    target_link_libraries(baseline_policy_test PRIVATE holdem_core)
+    target_compile_options(baseline_policy_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME baseline_policy COMMAND baseline_policy_test)
+
     add_executable(server_limits_test tests/server_limits_test.cpp)
     target_link_libraries(server_limits_test PRIVATE holdem_server_lib)
     target_compile_options(server_limits_test PRIVATE ${HOLDEM_CXX_FLAGS})
@@ -504,6 +510,7 @@ if(BUILD_TESTING)
         connection_lifecycle_test
         server_limits_test
         bot_overflow_test
+        baseline_policy_test
         table_flow_test
         lobby_test
         server_integration_test

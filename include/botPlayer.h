@@ -36,6 +36,17 @@ private:
     int calcPreflopScore(const gameInfo<NumT>& info) const;
     HandTier getTier(int score) const;
 
+    // 标准牌基线策略：翻前查表范围 + 范围加权胜率/底池赔率翻后决策。
+    ACTION standardAction(const gameInfo<NumT>& info, int &betAmount);
+    ACTION standardPreflop(const gameInfo<NumT>& info, int &betAmount);
+    ACTION standardPostflop(const gameInfo<NumT>& info, int &betAmount);
+    ACTION legalize(const gameInfo<NumT>& info, ACTION action,
+                    int &betAmount) const;
+    int depthBucket(const gameInfo<NumT>& info) const;
+    int playersBehind(const gameInfo<NumT>& info) const;
+    int handClass(const gameInfo<NumT>& info) const;
+
+    // 以下旧决策树仅保留给短牌（Short Deck），标准牌已切换到基线策略。
     ACTION actPreflop(const gameInfo<NumT>& info, int &betAmount, bool mw);
     ACTION actFlop(const gameInfo<NumT>& info, int &betAmount, bool mw);
     ACTION actTurn(const gameInfo<NumT>& info, int &betAmount, bool mw);

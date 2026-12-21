@@ -47,6 +47,9 @@ private:
     int raiseCount; // 当前轮的加注次数（0=none\blind, 1=open, 2=3-bet, ...)
     bool roundSettled = false;
     RoundResult roundResult_;
+    // 本手按时间顺序记录的全部行动，用于按行动重建对手翻前范围。
+    std::vector<actInfo> handActions_;
+    int preflopAggressor_ = -1; // 最后翻前加注者座位；新一手重置为 -1
 
     void init_game();
     void releaseArrays();
@@ -79,8 +82,12 @@ private:
         return temp;
     }
 
-    double calcEquity(const int&, const int& = 12288) const;  // 计算玩家视角的胜率，返回百分数
+    double calcEquity(const int&, const int& = 12288) const;  // 玩家视角胜率（标准牌按对手范围加权，短牌对随机对手）
+    double calcRangeEquity(const int&, const int& simulations) const;  // 标准牌：按翻前行动范围采样对手的胜率
     std::vector<double> calcWinRate(const int& simulations = 12288) const;  // 返回上帝视角所有玩家胜率百分数
+    int preflopSeatBehind(int seat) const;  // 静态翻前位置：身后座位数
+    bool seatInPosition(int seat) const;    // 相对未弃牌且有筹码的对手是否最后行动
+    bool seatInPositionVs(int seat, int other) const; // 相对指定对手是否后行动
     std::vector<int> checkWinner(const std::vector<std::vector<Card<NumT>>>& hands, const std::vector<Card<NumT>>& publicCards) const; // 判断特定输入的玩家手牌组合下的赢家
     std::vector<int> getWinners(const std::vector<int>& eligiblePlayers) const;  // 计算 eligiblePlayers 中的赢家
 public:
