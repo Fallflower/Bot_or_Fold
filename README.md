@@ -217,6 +217,66 @@ GUI 联调环境变量 `BOT_OR_FOLD_AUTO_ROOM=create|join` 可自动发起建房
 默认连接 `127.0.0.1:7777`；如果房主因端口占用使用了其他端口，请在地址栏填写
 `127.0.0.1:实际端口`，再输入该服务器上的房间码。跨设备加入仍选择远程并填写房主地址。
 
+## 接入 Agent：MCP 桥接（holdem_agent）
+
+`holdem_agent` 是一个无头的 MCP stdio 服务器，让 Claude Code、Codex 等支持 MCP
+的 Agent 直接以玩家身份接入在线牌局，而不需要通过 PTY 操作 CLI 界面。它复用现有
+服务端协议与 `RemoteSession`，仍然是普通在线客户端，只拿到自己座位的脱敏视图。
+
+构建后（默认开启，目标名 `holdem_agent`）在 MCP 客户端中配置：
+
+```bash
+claude mcp add holdem-agent -- /绝对路径/Bot_or_Fold/build/holdem_agent
+```
+
+或通用配置：
+
+```json
+{
+  "mcpServers": {
+    "holdem-agent": { "command": "/绝对路径/Bot_or_Fold/build/holdem_agent" }
+  }
+}
+```
+
+典型用法：
+
+1. 启动服务器（LLM 每回合决策较慢，建议调大行动超时）：
+
+   ```bash
+   ./holdem_server --action-timeout-ms 120000
+   ```
+
+2. 让 Agent 加入你创建的房间，或让 Agent 自己开房：
+
+   - 加入：`holdem_connect { "port": 7777, "name": "Agent", "room_code": "1234" }`
+   - 开房：`holdem_connect { "port": 7777, "name": "Agent", "create": { "max_seats": 6, "fill_with_bots": true } }`
+
+3. Agent 循环调用 `holdem_wait` 等待自己的回合或本手结算，在 `my_turn` 时根据
+   `state.hand.me.decision` 调用 `holdem_act`（`fold` / `call` / `check` / `raise` /
+   `all_in`）。
+
+可用工具：
+
+| 工具 | 作用 |
+|---|---|
+| `holdem_connect` | 连接服务器、握手、建房或入房；自动入座、准备、破产重买、房主自动开局、断线重连 |
+| `holdem_wait` | 阻塞等待 `my_turn` / `hand_result` / `error` / `disconnected` / `timeout` |
+| `holdem_state` | 返回精简决策视图：底牌、公共牌、底池、玩家筹码与行动、合法动作、本手行动日志 |
+| `holdem_act` | 提交行动；`raise` 支持 `amount`（本次投入总数，含跟注部分）或 `raise_to`（本街加注后的总投入） |
+| `holdem_room` | 手动 `sit` / `stand` / `ready` / `unready` / `start` / `next_hand` / `rebuy` / `create_room` / `join_room` |
+| `holdem_disconnect` | 断开连接 |
+
+说明：
+
+- 服务端默认每手结算后会延迟自动开始下一手（`--next-hand-delay-ms` 可调），房主
+  无需手动 `next_hand`；首次开局仍由房主触发（`holdem_agent` 在 `auto_start` 开启
+  且自己是房主时会自动发送）。
+- 行动超时可用服务端参数 `--action-timeout-ms` 放宽；超时后服务端自动过牌或弃牌。
+- 桥接只会读取当前座位的个人视图，隐藏底牌不会下发；`actionLogComplete` 为
+  `false` 表示中间有广播未被观察到（如断线重连），此时翻后建议使用 `amount`
+  而非 `raise_to`。
+
 ## 下载与发布
 
 正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.0.2 提供：
