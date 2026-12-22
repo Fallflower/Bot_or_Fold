@@ -15,6 +15,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(HOLDEM_BUILD_CLI "Build the command-line frontend" ON)
+option(HOLDEM_BUILD_AGENT "Build the MCP stdio agent bridge" ON)
 option(HOLDEM_BUILD_GUI "Build the EUI-NEO graphical frontend" ON)
 option(HOLDEM_BUILD_SERVER "Build the authoritative game server" ON)
 set(HOLDEM_VERSION "${PROJECT_VERSION}" CACHE STRING "Application version used in packages")
@@ -174,6 +175,19 @@ if(HOLDEM_BUILD_CLI)
     )
     target_link_libraries(holdem_cli PRIVATE holdem_core holdem_client)
     target_compile_options(holdem_cli PRIVATE ${HOLDEM_CXX_FLAGS})
+endif()
+
+# ============================================================================
+# Agent bridge (MCP stdio server, headless)
+# ============================================================================
+
+if(HOLDEM_BUILD_AGENT)
+    add_executable(holdem_agent
+        src/agent/agent_session.cpp
+        src/agent/mcp_server.cpp
+    )
+    target_link_libraries(holdem_agent PRIVATE holdem_client)
+    target_compile_options(holdem_agent PRIVATE ${HOLDEM_CXX_FLAGS})
 endif()
 
 # ============================================================================
@@ -492,6 +506,15 @@ if(BUILD_TESTING)
     add_test(NAME local_host COMMAND local_host_test)
     set_tests_properties(local_host PROPERTIES TIMEOUT 20)
 
+    add_executable(agent_session_test
+        tests/agent_session_test.cpp
+        src/agent/agent_session.cpp)
+    target_link_libraries(agent_session_test PRIVATE
+        holdem_client holdem_server_lib)
+    target_compile_options(agent_session_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME agent_session COMMAND agent_session_test)
+    set_tests_properties(agent_session PROPERTIES TIMEOUT 40)
+
     set(HOLDEM_TEST_TARGETS
         game_api_test
         game_controller_test
@@ -520,6 +543,7 @@ if(BUILD_TESTING)
         table_text_test
         tcp_remote_session_test
         local_host_test
+        agent_session_test
     )
     foreach(holdem_test_target IN LISTS HOLDEM_TEST_TARGETS)
         target_compile_options(${holdem_test_target} PRIVATE ${HOLDEM_TEST_FLAGS})
