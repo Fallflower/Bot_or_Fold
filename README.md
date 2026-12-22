@@ -1,12 +1,12 @@
 # Bot or Fold
 
-> 一款支持局域网多人联机的德州扑克游戏，内置会计算赔率的 Bot 对手。
+> 一款支持局域网多人联机的德州扑克游戏，内置会计算赔率的 Bot 对手，并可通过 MCP 接入 AI Agent。
 
 **Bot or Fold** 使用 C++17 编写，采用**服务端权威**的在线多人架构。一台电脑或一台 Android 手机即可创建房间，2～9 名玩家通过局域网加入；没有足够真人时，还可以用 Bot 补满空座。
 
-支持标准德州扑克与 Short Deck，提供桌面 GUI、终端 CLI 和 Android 客户端。界面内置 English / 中文双语，并默认跟随系统语言。
+支持标准德州扑克与 Short Deck，提供桌面 GUI、终端 CLI、Android 客户端和 MCP Agent 桥接。界面内置 English / 中文双语，并默认跟随系统语言。
 
-当前正式版本：**v1.0.2**。安装包见 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。
+当前正式版本：**v1.1.0**。安装包见 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。
 
 详细操作步骤见 [中文使用手册](docs/user-guide.zh-CN.md)，其中重点说明了 Android 手机热点宿主与建房流程。
 
@@ -18,7 +18,8 @@
 - **服务端权威**：牌局状态、行动合法性、计时和结算全部由服务器决定；每个客户端只收到自己可见的信息，隐藏底牌不会下发到客户端。
 - **手机就是服务器**：Android 版本内置完整 server。打开手机热点，在本机创建房间，附近玩家连接热点即可加入，无需额外电脑或云服务器。
 - **桌面与终端都能玩**：GUI 客户端适合完整牌桌体验；CLI 客户端适合无图形环境、远程终端或快速联调。
-- **有判断力的 BotPlayer**：Bot 使用蒙特卡洛胜率模拟、底池赔率和分街决策树，而不是机械地按牌型行动；可在房间中补满空座。
+- **有判断力的 BotPlayer v3**：标准牌采用翻前范围表（100/200/300BB 与短码 push/fold）、范围加权蒙特卡洛胜率、底池赔率与权益实现率，以及价值下注、半诈唬、C-bet、河牌诈唬和混合频率；可在房间中补满空座。
+- **可接入 AI Agent**：内置 `holdem_agent` MCP 桥接服务器，支持 Claude Code、Codex 等支持 MCP 的 Agent 直接以玩家身份加入在线牌局；自动入座、准备、破产重买、房主自动开局和断线重连。
 - **完整规则**：盲注、翻前/翻牌/转牌/河牌、All-in、主池/边池、短牌规则、平分底池、行动超时、断线重连和会话恢复。
 - **中英双语**：GUI 首页可选择 `Language / 语言`，CLI 支持 `--lang auto|en|zh`；首次启动默认跟随系统语言。
 - **可观察、可复盘**：服务器支持 HandHistory JSONL、连接/房间统计和可配置的行动超时，便于测试与运营。
@@ -55,8 +56,9 @@ cmake --build build -j
 默认会构建：
 
 - `holdem_server`：权威服务器
-- `holdem_gui`：图形客户端（Linux 下输出名为 `bot-or-fold`）
+- `holdem_gui`：图形客户端（Linux 下输出名为 `bot-or-fold`，macOS 下为 `Bot or Fold.app`）
 - `holdem_cli`：终端客户端
+- `holdem_agent`：MCP Agent 桥接（无头 stdio 服务器）
 
 ### 2. 启动服务器
 
@@ -91,7 +93,7 @@ cd build
 4. 一名玩家选择“创建房间（Create room）”，其他玩家填写 4 位房间码后选择“加入房间（Join room）”；
 5. 房主创建后自动入座并准备；客人入座、准备后，由房主开始游戏。
 
-Linux/macOS 可执行文件名为 `bot-or-fold`，Windows 为 `Bot or Fold.exe`。
+Linux 可执行文件名为 `bot-or-fold`，macOS 为 `Bot or Fold.app`，Windows 为 `Bot or Fold.exe`。
 
 ### 4. 启动 CLI 客户端
 
@@ -137,16 +139,39 @@ Android 版本集成了 server 与 client，不需要另开服务器：
 
 两种模式都支持完整的下注、All-in、边池、计分和结算流程。
 
-## BotPlayer：会计算赔率的对手
+## BotPlayer v3：基线策略
 
-BotPlayer 采用“**蒙特卡洛胜率模拟 + 底池赔率计算 + 分街决策树**”的组合策略：
+标准牌 BotPlayer 采用“**翻前范围表 + 范围加权胜率 + 底池赔率/权益实现率 + 混合频率**”的稳健基线策略：
 
-- 翻前根据起手牌强度、位置、人数和加注次数分层；
-- 翻后模拟未知手牌和后续公共牌，估算胜率；
-- 将胜率与跟注成本、底池赔率比较，并考虑价值下注、半诈唬、诈唬和免费 Check；
-- 在多人底池和不同街道使用不同决策分支。
+- **翻前范围表**：按位置、翻前动作和有效筹码深度查表，覆盖 100/200/300BB、100-300BB 间的深度修正，以及 ≤15BB 的 push/fold 与 15-40BB 的短码策略；包含开局、隔离 limper、3bet/4bet、防守和跟注范围。
+- **范围加权胜率**：`Game::calcEquity` 对标准牌按每个未弃牌对手的翻前行动重建起手范围，在范围内按两牌组合均匀采样后做蒙特卡洛模拟，而不是简单地对随机手牌估算。
+- **翻后决策**：结合底池赔率、权益实现率、SPR、位置、牌面纹理和听牌 outs，决定价值下注/加注、半诈唬、C-bet 与弃牌/跟注；面对全下或大额承诺时按权益与赔率决策。
+- **下注尺度与混合**：干/湿牌面使用不同 C-bet 尺度；边界手牌和 3bet 诈唬牌按频率混合，河牌诈唬采用 `0.8 × B / (P + 2B)` 的理论比例；短码自动转为 push/fold 或全下。
+- **短牌**：Short Deck 暂时保留原有决策树，后续再单独适配基线参数。
 
 Bot 可以参与离线牌局，也可以在在线房间中补满空座。
+
+## 本地测试与快速运行（macOS）
+
+本地测试不需要每次打包 DMG 再安装：
+
+```bash
+# 首次初始化 GUI 子模块
+git submodule update --init --recursive
+
+# 构建并运行 GUI（增量构建，直接运行构建目录里的 .app）
+cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-mac --target holdem_gui -j
+open "build-mac/Bot or Fold.app"
+```
+
+只跑逻辑测试可以不构建 GUI：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHOLDEM_BUILD_GUI=OFF
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
 
 ## 服务器选项
 
@@ -279,16 +304,16 @@ claude mcp add holdem-agent -- /绝对路径/Bot_or_Fold/build/holdem_agent
 
 ## 下载与发布
 
-正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.0.2 提供：
+正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.1.0 提供：
 
 | 平台 | 发布文件 | 说明 |
 |---|---|---|
-| Windows | `Bot-or-Fold-1.0.2-Windows-x86_64.zip` | 便携版，解压即用 |
-| Linux | `Bot-or-Fold-1.0.2-Linux-x86_64.AppImage` | 需要 `chmod +x` |
-| macOS (Apple Silicon) | `Bot-or-Fold-1.0.2-macOS-arm64.dmg` | macOS 11+，M 系列芯片 |
-| Android | `Bot-or-Fold-1.0.2-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
+| Windows | `Bot-or-Fold-1.1.0-Windows-x86_64.zip` | 便携版，解压即用 |
+| Linux | `Bot-or-Fold-1.1.0-Linux-x86_64.AppImage` | 需要 `chmod +x` |
+| macOS (Apple Silicon) | `Bot-or-Fold-1.1.0-macOS-arm64.dmg` | macOS 11+，M 系列芯片 |
+| Android | `Bot-or-Fold-1.1.0-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
 
-版本详情与安装说明见 [v1.0.2 发行说明](docs/release-notes/v1.0.2.md)。
+版本详情与安装说明见 [v1.1.0 发行说明](docs/release-notes/v1.1.0.md)。
 
 发布流程由 GitHub Actions 驱动：
 
@@ -297,7 +322,7 @@ claude mcp add holdem-agent -- /绝对路径/Bot_or_Fold/build/holdem_agent
 - 通过后由 **Matrix** 并行执行 Linux AppImage、Windows portable ZIP、macOS arm64 DMG 和 Android APK 四个打包任务；
 - 测试与四个平台全部成功后，创建 GitHub Release，并附上 `SHA256SUMS.txt`。
 
-版本号只有一个来源：仓库根目录的 [VERSION](VERSION)。tag 必须与它一致，预发布 tag 可以带后缀（例如 `v1.0.2-rc.1`）。Android 的具体 SDK/NDK/Gradle 要求见 [Android/README.md](Android/README.md)。
+版本号只有一个来源：仓库根目录的 [VERSION](VERSION)。tag 必须与它一致，预发布 tag 可以带后缀（例如 `v1.1.0-rc.1`）。Android 的具体 SDK/NDK/Gradle 要求见 [Android/README.md](Android/README.md)。
 
 ## 测试
 
@@ -311,6 +336,8 @@ CI 中的 `Release` workflow 使用 Release 配置构建非 GUI 目标并执行�
 项目测试覆盖：
 
 - 核心牌局与快照脱敏、标准牌/Short Deck 牌型评估与结算；
+- BotPlayer v3 基线策略：翻前范围解析/查表（含 300BB）、范围加权胜率入口、翻后赔率与价值下注/弃牌决策；
+- MCP Agent 桥接：自动入座/准备、自动开局、行动循环、错误恢复与两手连续结算；
 - 协议编解码、TCP framing、慢客户端隔离；
 - 大厅、房间规则、行动计时、重连与会话；
 - 服务端多人集成、多房间 soak、Android 本地宿主；
@@ -319,10 +346,12 @@ CI 中的 `Release` workflow 使用 Release 配置构建非 GUI 目标并执行�
 ## 项目结构
 
 ```text
-include/ holdem/      公共接口与协议
-src/core              牌局、牌型、Bot、控制器
+include/              公共接口、协议与翻前范围表
+include/holdem/agent/ MCP Agent 会话接口
+src/                  牌局、牌型、Bot 基线策略、控制器
 src/server/           权威服务器、房间、牌桌、HandHistory
 src/client/           在线客户端会话
+src/agent/            MCP stdio 桥接服务器
 src/gui/              EUI-NEO GUI
 src/cli/              离线/在线 CLI
 resources/            牌型表运行时资源
@@ -355,7 +384,7 @@ Copyright (C) 2026 Fallflower 和贡献者。
 [Release](https://github.com/Fallflower/Bot_or_fold/releases) 提供；也可以执行：
 
 ```bash
-git clone --recurse-submodules --branch v1.0.2 https://github.com/Fallflower/Bot_or_fold.git
+git clone --recurse-submodules --branch v1.1.0 https://github.com/Fallflower/Bot_or_fold.git
 ```
 
 源码包内含构建脚本，桌面构建方法见本文，Android 构建方法见 [Android/README.md](Android/README.md)。
