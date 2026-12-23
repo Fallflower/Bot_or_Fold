@@ -6,10 +6,10 @@ on:
       - "v*"
   workflow_dispatch:
 
-# 发布过程中不取消正在进行的任务：tag 只应产生一个完整、可复现的 Release。
+# 同一 tag 重新触发时取消旧的排队/运行任务，避免旧运行阻塞新的发布。
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -114,11 +114,13 @@ jobs:
             os: windows-latest
             artifact: windows-portable
             glob: "*.zip"
-          - platform: macos
-            name: macOS arm64 DMG
-            os: macos-15
-            artifact: macos-dmg
-            glob: "*.dmg"
+          # macOS arm64 DMG 暂时停用：GitHub 托管 macOS runner 容量不足，
+          # 待可稳定获取后恢复此矩阵项和 release 校验数量。
+          # - platform: macos
+          #   name: macOS arm64 DMG
+          #   os: macos-15
+          #   artifact: macos-dmg
+          #   glob: "*.dmg"
           - platform: android
             name: Android arm64-v8a APK
             os: ubuntu-latest
@@ -415,7 +417,7 @@ jobs:
           set -euo pipefail
           cd release-assets
           find . -maxdepth 1 -type f -printf '%f\n' | sort
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 5
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 

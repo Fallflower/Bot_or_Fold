@@ -310,7 +310,7 @@ claude mcp add holdem-agent -- /绝对路径/Bot_or_Fold/build/holdem_agent
 |---|---|---|
 | Windows | `Bot-or-Fold-1.1.0-Windows-x86_64.zip` | 便携版，解压即用 |
 | Linux | `Bot-or-Fold-1.1.0-Linux-x86_64.AppImage` | 需要 `chmod +x` |
-| macOS (Apple Silicon) | `Bot-or-Fold-1.1.0-macOS-arm64.dmg` | macOS 11+，M 系列芯片 |
+| macOS (Apple Silicon) | 暂未提供 | GitHub macOS runner 容量不足，v1.1.0 暂缓发布，后续补发 |
 | Android | `Bot-or-Fold-1.1.0-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
 
 版本详情与安装说明见 [v1.1.0 发行说明](docs/release-notes/v1.1.0.md)。

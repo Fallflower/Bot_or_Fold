@@ -436,6 +436,8 @@ chmod +x Bot-or-Fold-1.1.0-Linux-x86_64.AppImage
 
 ### 7.3 macOS（Apple Silicon）
 
+> v1.1.0 的 macOS DMG 因 GitHub 托管 macOS runner 容量不足暂未随 Release 提供，后续补发；Apple Silicon 用户可先按 README 从源码构建运行。以下为 DMG 发布后的安装步骤。
+
 1. 下载 `Bot-or-Fold-1.1.0-macOS-arm64.dmg`；
 2. 打开 DMG，把应用拖到“应用程序”；
 3. 首次打开如果被 Gatekeeper 拦截，右键应用选择“打开”，或到“系统设置 → 隐私与安全性”中允许；
