@@ -139,13 +139,13 @@ jobs:
         if: matrix.platform == 'windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-python-pillow
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python-pillow
 
       - name: Set up Java (Android)
         if: matrix.platform == 'android'
@@ -242,13 +242,13 @@ jobs:
           cmake --build build-release --parallel
           cmake --install build-release --prefix "$PWD/package/Bot-or-Fold"
 
-          # MinGW 运行时不在 Windows 自带；把 ldd 解析到的 mingw64 DLL 一并打包。
+          # MinGW/UCRT64 运行时不在 Windows 自带；把 ldd 解析到的 ucrt64 DLL 一并打包。
           while IFS= read -r dll; do
             if [[ -n "$dll" ]]; then
               cp -n "$dll" package/Bot-or-Fold/
             fi
           done < <(ldd "package/Bot-or-Fold/Bot or Fold.exe" \
-            | awk '/\/mingw64\/bin\// { print $3 }' | sort -u)
+            | awk '/\/ucrt64\/bin\// { print $3 }' | sort -u)
 
           mkdir -p dist
           cmake -E chdir package cmake -E tar cf \
