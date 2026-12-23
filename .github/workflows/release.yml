@@ -171,6 +171,8 @@ jobs:
       - name: Set up Gradle (Android)
         if: matrix.platform == 'android'
         uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.9.4"
 
       - name: Cache SDL2 sources (Android)
         if: matrix.platform == 'android'
@@ -358,8 +360,7 @@ jobs:
           VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
         run: |
           set -euo pipefail
-          chmod +x external/EUI-NEO/Android/gradlew
-          external/EUI-NEO/Android/gradlew -p Android \
+          gradle -p Android \
             :app:assembleRelease \
             -PholdemVersion="$VERSION" \
             -PholdemVersionCode="$VERSION_CODE"

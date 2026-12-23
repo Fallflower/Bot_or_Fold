@@ -55,7 +55,7 @@ publishing to an app store.
 Linux 无需安装 Android Studio，可使用命令行 SDK/Gradle 构建。本机已验证的工具链：
 
 - JDK 21（`JAVA_HOME`）
-- Gradle `9.4.1`（也可使用 EUI-NEO 自带的 wrapper）
+- Gradle `9.9.4`（推荐；也可通过 `GRADLE_BIN` 指定。EUI-NEO wrapper 固定为旧版 9.4.1，仅作兜底）
 - Android SDK Platform 36、Build-Tools 36.0.0
 - Android NDK `27.0.12077973`
 - CMake `3.22.1`
@@ -78,7 +78,7 @@ sdkmanager "platform-tools" "platforms;android-36" \
 
 - JDK：`JAVA_HOME`、`~/.local/opt/jdk-21`、Android Studio 的 JBR
 - Android SDK：`ANDROID_HOME`、`ANDROID_SDK_ROOT`、`~/Android/Sdk`
-- Gradle：`GRADLE_BIN`、`~/.local/opt/gradle-9.4.1`、系统 `gradle`、EUI-NEO wrapper
+- Gradle：`GRADLE_BIN`、`~/.local/opt/gradle-9.9.4`、`~/.local/opt/gradle-9.4.1`、系统 `gradle`、EUI-NEO wrapper
 
 可通过参数覆盖：
 

@@ -103,6 +103,7 @@ find_gradle() {
         return 0
     fi
     for candidate in \
+        "${HOME}/.local/opt/gradle-9.9.4/bin/gradle" \
         "${HOME}/.local/opt/gradle-9.4.1/bin/gradle" \
         "/opt/gradle/bin/gradle"; do
         if [[ -x "${candidate}" ]]; then
@@ -130,7 +131,7 @@ ANDROID_HOME="$(find_android_sdk)" || {
     exit 1
 }
 GRADLE="$(find_gradle)" || {
-    echo "未找到 Gradle。请设置 GRADLE_BIN，或安装到 ~/.local/opt/gradle-9.4.1。" >&2
+    echo "未找到 Gradle。请设置 GRADLE_BIN，或安装到 ~/.local/opt/gradle-9.9.4。" >&2
     exit 1
 }
 
