@@ -54,6 +54,33 @@ double equityRealization(int street, bool inPosition, int opponents,
     return std::clamp(value, 0.5, 1.0);
 }
 
+// 开局加注基础尺度（BB 单位），按深度与位置。短码（<=40BB）开得更小，
+// 让翻后有效筹码仍可玩。depth>=2 保持既有 3BB/2.5BB 规则。
+double openRaiseBaseBB(int depth, int behind) {
+    if (depth <= 1) {
+        return (behind >= 4 || behind == 1) ? 2.5 : 2.2;
+    }
+    return (behind >= 4 || behind == 1) ? 3.0 : 2.5;
+}
+
+// commit-aware 加注阈值：若本次加注投入达到 maxRaise 的该比例（即接近套池/
+// SPR<1），直接全下，避免留下尴尬的剩余筹码。阈值为命名常量，便于对弈调参。
+constexpr double kCommitRaiseFraction = 0.55;
+
+int commitAwareRaise(int maxRaise, int rawAmount) {
+    if (maxRaise > 0 && rawAmount >= kCommitRaiseFraction * maxRaise) {
+        return maxRaise;
+    }
+    return rawAmount;
+}
+
+// 深码（>=40BB）4bet 中的纯诈唬牌（A5s/A4s）：以混合频率处理，避免把整个
+// 诈唬部分 100% 自动 4bet。仅解析一次（静态缓存）。
+const preflop::HandMask& deepFourBetBluff() {
+    static const preflop::HandMask mask = preflop::parseRange("A5s, A4s");
+    return mask;
+}
+
 } // namespace
 
 template<typename NumT>
@@ -241,6 +268,8 @@ ACTION BotPlayer<NumT>::standardPreflop(const gameInfo<NumT>& info,
     const int ctc = info.chipsToCall;
     const int raises = info.raiseCount;
     const int committed = info.committedThisStreet;
+    const int raiserBehind = info.preflopAggressorBehind >= 0
+        ? info.preflopAggressorBehind : 4;
 
     // <=15BB：push/fold，减少投机跟注。
     if (depth == 0) {
@@ -253,12 +282,16 @@ ACTION BotPlayer<NumT>::standardPreflop(const gameInfo<NumT>& info,
                 return CALL; // 大盲过牌
             }
             if (has(preflop::openRange(0, behind))) {
-                betAmount = info.maxRaise;
+                betAmount = info.maxRaise; // push/fold：直接全下
                 return RAISE;
             }
             return FOLD;
         }
-        if (has(preflop::fourBetShoveRange(depth))) {
+        // 面对加注：re-shove 范围内的牌直接推，否则按胜率/赔率决策。
+        const bool canShove = (raises == 1)
+            ? has(preflop::threeBetShoveRange(0, raiserBehind))
+            : has(preflop::fourBetShoveRange(depth));
+        if (canShove) {
             if (info.maxRaise > ctc) {
                 betAmount = info.maxRaise;
                 return RAISE;
@@ -283,41 +316,127 @@ ACTION BotPlayer<NumT>::standardPreflop(const gameInfo<NumT>& info,
         return equity >= potOdds + 0.02 ? CALL : FOLD;
     }
 
+    // 15-40BB 短码分支（P0-2）：价值为主的 3bet/4bet，不做套池后被弃的小额
+    // 纯诈唬加注；加注尺度走 commit-aware。
+    if (depth == 1) {
+        if (raises == 0) {
+            if (ctc == 0) {
+                // 大盲面对 limper：强牌隔离加注，否则过牌。
+                if (info.limpers > 0 && has(preflop::bbIsoRange(1))) {
+                    const int target = (3 + info.limpers) * bb;
+                    betAmount = commitAwareRaise(
+                        info.maxRaise, target - committed);
+                    return RAISE;
+                }
+                return CALL;
+            }
+            const bool facingLimp = info.limpers > 0;
+            const preflop::HandMask openMask = facingLimp
+                ? preflop::isoRange(1, behind)
+                : preflop::openRange(1, behind);
+            if (has(openMask)) {
+                const double base = openRaiseBaseBB(1, behind);
+                int target = static_cast<int>(
+                    std::llround((base + info.limpers) * bb));
+                target = std::max(target, info.currentBet + 1);
+                betAmount = commitAwareRaise(info.maxRaise, target - committed);
+                return RAISE;
+            }
+            if (info.limpers >= 1 && behind >= 1 && behind <= 3
+                && has(preflop::overlimpRange(1))) {
+                return CALL;
+            }
+            return FOLD;
+        }
+        if (raises == 1) {
+            // 面对开局：价值为主的 3bet（短码诈唬已收窄）；若 3bet 会套池则
+            // 直接全下，否则按范围跟注/弃牌。
+            const bool pureThreeBet =
+                has(preflop::threeBetRange(1, raiserBehind));
+            const bool mixedThreeBet =
+                has(preflop::threeBetMixedRange(1, raiserBehind));
+            if (pureThreeBet || (mixedThreeBet && roll(50))) {
+                const int current = std::max(info.currentBet, bb);
+                const double mult = (ip ? 2.75 : 3.0)
+                    + static_cast<double>(info.preflopCallers);
+                const int target = static_cast<int>(
+                    std::llround(current * mult));
+                betAmount = commitAwareRaise(
+                    info.maxRaise, target - committed);
+                return RAISE;
+            }
+            if (has(preflop::callOpenRange(1, behind, raiserBehind, ip))) {
+                return CALL;
+            }
+            return FOLD;
+        }
+        if (raises == 2) {
+            // 面对 3bet：直接用 4bet-shove 范围全下（不做套池后被弃的小额纯
+            // 诈唬 4bet），否则跟注/弃牌。
+            if (has(preflop::fourBetShoveRange(1))) {
+                if (info.maxRaise > ctc) {
+                    betAmount = info.maxRaise;
+                    return RAISE;
+                }
+                return CALL;
+            }
+            if (has(preflop::callThreeBetRange(1, ip))) return CALL;
+            return FOLD;
+        }
+        // raises >= 3：面对 4bet 及以上。
+        if (has(preflop::fourBetShoveRange(1))) {
+            if (info.maxRaise > 0) {
+                betAmount = info.maxRaise;
+                return RAISE;
+            }
+            return CALL;
+        }
+        if (has(preflop::callFourBetRange(1, ip))) return CALL;
+        return FOLD;
+    }
+
+    // >=40BB 深码逻辑。
     if (raises == 0) {
         if (ctc == 0) {
             // 大盲面对 limper：强牌隔离加注，否则过牌。
             if (info.limpers > 0 && has(preflop::bbIsoRange(depth))) {
                 const int target = (3 + info.limpers) * bb;
-                betAmount = target - committed;
+                betAmount = commitAwareRaise(info.maxRaise, target - committed);
                 return RAISE;
             }
             return CALL;
         }
-        if (has(preflop::openRange(depth, behind))) {
+        const bool facingLimp = info.limpers > 0;
+        const preflop::HandMask openMask = facingLimp
+            ? preflop::isoRange(depth, behind)
+            : preflop::openRange(depth, behind);
+        if (has(openMask)) {
             // EP/MP/SB 3BB；CO/BTN 2.5BB；每个 limper +1BB。
-            const double base = (behind >= 4 || behind == 1) ? 3.0 : 2.5;
+            const double base = openRaiseBaseBB(depth, behind);
             int target = static_cast<int>(
                 std::llround((base + info.limpers) * bb));
             target = std::max(target, info.currentBet + 1);
-            betAmount = target - committed;
+            betAmount = commitAwareRaise(info.maxRaise, target - committed);
             return RAISE;
         }
-        if (info.limpers >= 2 && behind >= 1 && behind <= 3
+        if (info.limpers >= 1 && behind >= 1 && behind <= 3
             && has(preflop::overlimpRange(depth))) {
             return CALL;
         }
         return FOLD;
     }
 
-    const int raiserBehind = info.preflopAggressorBehind >= 0
-        ? info.preflopAggressorBehind : 4;
     if (raises == 1) {
         const bool pureThreeBet = has(preflop::threeBetRange(depth, raiserBehind));
         const bool mixedThreeBet = has(preflop::threeBetMixedRange(depth, raiserBehind));
         if (pureThreeBet || (mixedThreeBet && roll(50))) {
+            // 3bet 尺度：currentBet *（IP 3x / OOP 4x + preflopCallers），commit-aware。
             const int current = std::max(info.currentBet, bb);
-            const int target = current * (ip ? 3 : 4);
-            betAmount = target - committed;
+            const double mult = (ip ? 3.0 : 4.0)
+                + static_cast<double>(info.preflopCallers);
+            const int target = static_cast<int>(
+                std::llround(current * mult));
+            betAmount = commitAwareRaise(info.maxRaise, target - committed);
             return RAISE;
         }
         if (has(preflop::callOpenRange(depth, behind, raiserBehind, ip))) {
@@ -327,10 +446,16 @@ ACTION BotPlayer<NumT>::standardPreflop(const gameInfo<NumT>& info,
     }
     if (raises == 2) {
         if (has(preflop::fourBetRange(depth))) {
-            const int target = static_cast<int>(
-                std::llround(info.currentBet * (ip ? 2.5 : 3.0)));
-            betAmount = target - committed;
-            return RAISE;
+            // A5s/A4s 为纯 4bet 诈唬；深码以混合频率处理，避免整个诈唬部分
+            // 100% 自动 4bet。
+            const bool pureBluff = has(deepFourBetBluff());
+            if (!pureBluff || roll(50)) {
+                const int target = static_cast<int>(
+                    std::llround(info.currentBet * (ip ? 2.5 : 3.0)));
+                betAmount = commitAwareRaise(info.maxRaise, target - committed);
+                return RAISE;
+            }
+            // 被混合关掉的诈唬落入跟注/弃牌。
         }
         if (has(preflop::callThreeBetRange(depth, ip))) return CALL;
         return FOLD;
