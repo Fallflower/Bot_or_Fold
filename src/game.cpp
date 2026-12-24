@@ -180,7 +180,473 @@ void Game<NumT>::checkState() {
 template<typename NumT>
 // Keep template implementation groups in this translation unit so the final
 // explicit instantiations see every Game method definition.
-#include "game/equity.inc"
+// Included by game.cpp so template definitions share explicit instantiation.
+
+const std::vector<Card<NumT>> Game<NumT>::getHands(const int& k) const {
+    std::vector<Card<NumT>> temp;
+    int sc = stateCode > 3 ? 3 : stateCode;
+    if (sc) {
+        const auto& pub = deck_.getPubCards();
+        temp.assign(pub.begin(), pub.end() - 3 + sc);
+    }
+    temp.insert(temp.end(), hands[k].begin(), hands[k].end());
+    return temp;
+}
+
+template<typename NumT>
+const std::vector<Card<NumT>> Game<NumT>::getFinalHands(const int& k) const {
+    std::vector<Card<NumT>> temp;
+    const auto& pub = deck_.getPubCards();
+    temp.assign(pub.begin(), pub.end());
+    temp.insert(temp.end(), hands[k].begin(), hands[k].end());
+    return temp;
+}
+
+template<typename NumT>
+double Game<NumT>::calcEquity(const int& pi, const int& simulations) const {
+    if constexpr (std::is_same_v<NumT, CARDNUM>) {
+        return calcRangeEquity(pi, simulations);
+    }
+    std::vector<Card<NumT>> knownPubCards = getKnownPubCards();
+    int left_n = 5 - static_cast<int>(knownPubCards.size());
+    Deck<NumT> simDeck(getHands(pi));   // 构造一个模拟牌堆，不含玩家pi的手牌和已知的公共牌
+
+    // 线程数取自 hardware_concurrency：同一进程/硬件下固定 seed 可复现；
+    // 跨机器复盘需要显式固定线程数（后续接入回放时处理）。
+    int num_threads = std::thread::hardware_concurrency();
+    if (num_threads == 0) num_threads = 4;  // fallback on platforms where it returns 0 (e.g. some Android NDK)
+    if (num_threads > simulations) num_threads = simulations;
+    if (num_threads <= 0) num_threads = 1;
+
+    int per_thread = simulations / num_threads;
+
+    // 在主线程一次性派生线程种子，保证相同牌局种子下模拟结果可复现。
+    std::vector<std::uint64_t> threadSeeds(static_cast<std::size_t>(num_threads));
+    for (std::uint64_t& seed : threadSeeds) seed = rng_();
+
+    std::vector<std::vector<double>> local_win(num_threads, std::vector<double>(playerNum, 0.0));
+    std::vector<std::thread> threads;
+
+    for (int t = 0; t < num_threads; t++) {
+        threads.emplace_back([&, t]() {
+            std::mt19937 rng(static_cast<std::mt19937::result_type>(threadSeeds[t]));
+            int start = t * per_thread;
+            int end = (t == num_threads - 1) ? simulations : start + per_thread;
+
+            for (int i = start; i < end; i++) {
+                Deck<NumT> tempDeck = simDeck;  // 复制构造的牌堆
+                tempDeck.shuffle(rng);
+                std::vector<std::vector<Card<NumT>>> simHands;
+                tempDeck.deal(playerNum - 1, simHands); // 发牌给除玩家pi之外的其他玩家(pn-1人)
+                std::vector<Card<NumT>> pub_cards(knownPubCards.begin(), knownPubCards.end());
+                if (left_n > 0) {   // 拼接已知的公共牌和随机发的公共牌
+                    const auto remain_pub = tempDeck.getFrontN(left_n);
+                    pub_cards.insert(pub_cards.end(), remain_pub.begin(), remain_pub.end());
+                }
+                simHands.insert(simHands.begin() + pi, hands[pi]); // 将玩家pi的手牌插入模拟手牌正确的位置
+                auto winners = checkWinner(simHands, pub_cards);
+                double share = 1.0 / winners.size();
+                for (auto j : winners)
+                    local_win[t][j] += share;
+            }
+        });
+    }
+
+    for (auto& t : threads) t.join();
+
+    std::vector<double> win(playerNum, 0.0);
+    for (int t = 0; t < num_threads; t++)
+        for (int i = 0; i < playerNum; i++)
+            win[i] += local_win[t][i];
+
+    return win[pi] * 100.0 / simulations;
+}
+
+template<typename NumT>
+int Game<NumT>::preflopSeatBehind(int seat) const {
+    if (playerNum <= 1 || seat < 0 || seat >= playerNum) return 0;
+    const int first = (playerNum == 2) ? dealer : (dealer + 3) % playerNum;
+    const int distance = (seat - first + playerNum) % playerNum;
+    return playerNum - 1 - distance;
+}
+
+template<typename NumT>
+bool Game<NumT>::seatInPositionVs(int seat, int other) const {
+    if (seat == other) return false;
+    const int start = (dealer + 1) % playerNum;
+    const int a = (seat - start + playerNum) % playerNum;
+    const int b = (other - start + playerNum) % playerNum;
+    return a > b;
+}
+
+template<typename NumT>
+bool Game<NumT>::seatInPosition(int seat) const {
+    const int start = (dealer + 1) % playerNum;
+    const int myOrder = (seat - start + playerNum) % playerNum;
+    for (int i = 0; i < playerNum; ++i) {
+        if (i == seat || ftag[i]) continue;
+        if (players[i]->getChips() <= 0) continue;
+        const int order = (i - start + playerNum) % playerNum;
+        if (order > myOrder) return false;
+    }
+    return true;
+}
+
+// 标准牌的范围加权胜率：按翻前行动重建每个未弃牌对手的起手范围，
+// 在范围内按两牌组合均匀采样，再补全公共牌做蒙特卡洛模拟。
+template<typename NumT>
+double Game<NumT>::calcRangeEquity(const int& pi, const int& simulations) const {
+    if constexpr (!std::is_same_v<NumT, CARDNUM>) {
+        return 0.0;
+    } else {
+        if (simulations <= 0) return 0.0;
+
+        const auto cardId = [](const Card<NumT>& card) {
+            return static_cast<int>(card.getNum()) * 4
+                + static_cast<int>(card.getSuit());
+        };
+        std::array<bool, 52> baseUsed{};
+        if (pi >= 0 && pi < playerNum) {
+            for (const Card<NumT>& card : hands[pi]) {
+                baseUsed[static_cast<std::size_t>(cardId(card))] = true;
+            }
+        }
+        const std::vector<Card<NumT>> knownPub = getKnownPubCards();
+        for (const Card<NumT>& card : knownPub) {
+            baseUsed[static_cast<std::size_t>(cardId(card))] = true;
+        }
+        std::vector<int> baseRemaining;
+        baseRemaining.reserve(52);
+        for (int id = 0; id < 52; ++id) {
+            if (!baseUsed[static_cast<std::size_t>(id)]) {
+                baseRemaining.push_back(id);
+            }
+        }
+        const int leftN = 5 - static_cast<int>(knownPub.size());
+
+        int minTotal = INT_MAX;
+        for (int i = 0; i < playerNum; ++i) {
+            if (ftag[i]) continue;
+            minTotal = std::min(
+                minTotal, players[i]->getChips() + getPlayerCommited(i));
+        }
+        const double effBB =
+            (minTotal == INT_MAX || rules_.bigBlind <= 0)
+            ? 100.0
+            : static_cast<double>(minTotal) / rules_.bigBlind;
+        const int depth = preflop::depthBucketFromEffectiveBB(effBB);
+
+        // 从左到右重放翻前行动，更新每个行动者的起手范围。
+        std::vector<preflop::HandMask> masks(
+            static_cast<std::size_t>(playerNum), preflop::allHands());
+        int raises = 0;
+        int lastRaiser = -1;
+        for (const actInfo& action : handActions_) {
+            if (action.stateCode != 0) continue;
+            if (action.id < 0 || action.id >= playerNum) continue;
+            if (action.act == FOLD) continue;
+            const int behind = preflopSeatBehind(action.id);
+            if (action.act == RAISE) {
+                if (raises == 0) {
+                    masks[static_cast<std::size_t>(action.id)] =
+                        behind <= 0 ? preflop::bbIsoRange(depth)
+                                    : preflop::openRange(depth, behind);
+                } else if (raises == 1) {
+                    const int rb = lastRaiser >= 0
+                        ? preflopSeatBehind(lastRaiser) : 4;
+                    masks[static_cast<std::size_t>(action.id)] =
+                        preflop::threeBetRange(depth, rb)
+                        | preflop::threeBetMixedRange(depth, rb);
+                } else if (raises == 2) {
+                    masks[static_cast<std::size_t>(action.id)] =
+                        preflop::fourBetRange(depth);
+                } else {
+                    masks[static_cast<std::size_t>(action.id)] =
+                        preflop::fourBetShoveRange(depth);
+                }
+                ++raises;
+                lastRaiser = action.id;
+            } else if (action.act == CALL) {
+                if (action.betAmount == 0) continue; // 大盲过牌不收缩范围
+                const bool ip = lastRaiser >= 0
+                    && seatInPositionVs(action.id, lastRaiser);
+                if (raises == 0) {
+                    masks[static_cast<std::size_t>(action.id)] =
+                        preflop::limpRange(depth);
+                } else if (raises == 1) {
+                    const int rb = lastRaiser >= 0
+                        ? preflopSeatBehind(lastRaiser) : 4;
+                    masks[static_cast<std::size_t>(action.id)] =
+                        preflop::callOpenRange(depth, behind, rb, ip);
+                } else if (raises == 2) {
+                    masks[static_cast<std::size_t>(action.id)] =
+                        preflop::callThreeBetRange(depth, ip);
+                } else {
+                    masks[static_cast<std::size_t>(action.id)] =
+                        preflop::callFourBetRange(depth, ip);
+                }
+            }
+        }
+
+        std::vector<int> activeOpps;
+        std::vector<std::vector<std::pair<int, int>>> combos;
+        activeOpps.reserve(static_cast<std::size_t>(playerNum));
+        combos.reserve(static_cast<std::size_t>(playerNum));
+        for (int seat = 0; seat < playerNum; ++seat) {
+            if (seat == pi || ftag[seat]) continue;
+            activeOpps.push_back(seat);
+            std::vector<std::pair<int, int>> list;
+            list.reserve(1326);
+            for (int a = 0; a < 52; ++a) {
+                const int rankA = a / 4;
+                const int suitA = a % 4;
+                for (int b = a + 1; b < 52; ++b) {
+                    const int rankB = b / 4;
+                    const int suitB = b % 4;
+                    const int idx = preflop::handIndex(
+                        rankA, rankB, suitA == suitB);
+                    if (masks[static_cast<std::size_t>(seat)].test(
+                            static_cast<std::size_t>(idx))) {
+                        list.emplace_back(a, b);
+                    }
+                }
+            }
+            combos.push_back(std::move(list));
+        }
+        if (activeOpps.empty()) return 100.0;
+
+        int numThreads = std::thread::hardware_concurrency();
+        if (numThreads == 0) numThreads = 4;
+        if (numThreads > simulations) numThreads = simulations;
+        if (numThreads <= 0) numThreads = 1;
+        const int perThread = simulations / numThreads;
+
+        std::vector<std::uint64_t> threadSeeds(
+            static_cast<std::size_t>(numThreads));
+        for (std::uint64_t& seed : threadSeeds) seed = rng_();
+
+        std::vector<double> localWin(static_cast<std::size_t>(numThreads), 0.0);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < numThreads; ++t) {
+            threads.emplace_back([&, t]() {
+                std::mt19937 rng(
+                    static_cast<std::mt19937::result_type>(threadSeeds[t]));
+                const int start = t * perThread;
+                const int end = (t == numThreads - 1)
+                    ? simulations : start + perThread;
+                const int oppCount = static_cast<int>(activeOpps.size());
+                std::array<bool, 52> used{};
+                std::array<int, 52> remaining{};
+                std::array<std::pair<int, int>, 32> picked{};
+
+                for (int sim = start; sim < end; ++sim) {
+                    bool sampled = false;
+                    for (int attempt = 0; attempt < 48 && !sampled; ++attempt) {
+                        used = baseUsed;
+                        bool conflict = false;
+                        for (int k = 0; k < oppCount; ++k) {
+                            const auto& list =
+                                combos[static_cast<std::size_t>(k)];
+                            if (list.empty()) {
+                                conflict = true;
+                                break;
+                            }
+                            std::uniform_int_distribution<std::size_t> dist(
+                                0, list.size() - 1);
+                            const auto pick = list[dist(rng)];
+                            if (used[static_cast<std::size_t>(pick.first)]
+                                || used[static_cast<std::size_t>(pick.second)]) {
+                                conflict = true;
+                                break;
+                            }
+                            used[static_cast<std::size_t>(pick.first)] = true;
+                            used[static_cast<std::size_t>(pick.second)] = true;
+                            picked[static_cast<std::size_t>(k)] = pick;
+                        }
+                        if (!conflict) sampled = true;
+                    }
+                    if (!sampled) {
+                        // 极窄范围互相阻塞时，按顺序取第一个合法组合兜底。
+                        used = baseUsed;
+                        for (int k = 0; k < oppCount; ++k) {
+                            const auto& list =
+                                combos[static_cast<std::size_t>(k)];
+                            bool found = false;
+                            if (!list.empty()) {
+                                std::uniform_int_distribution<std::size_t> dist(
+                                    0, list.size() - 1);
+                                const std::size_t offset = dist(rng);
+                                for (std::size_t n = 0; n < list.size(); ++n) {
+                                    const auto& pick =
+                                        list[(offset + n) % list.size()];
+                                    if (!used[static_cast<std::size_t>(pick.first)]
+                                        && !used[static_cast<std::size_t>(pick.second)]) {
+                                        used[static_cast<std::size_t>(pick.first)] = true;
+                                        used[static_cast<std::size_t>(pick.second)] = true;
+                                        picked[static_cast<std::size_t>(k)] = pick;
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!found) {
+                                int ids[2] = {-1, -1};
+                                for (int n = 0; n < 2; ++n) {
+                                    std::uniform_int_distribution<int> dist(0, 51);
+                                    for (int tries = 0; tries < 200; ++tries) {
+                                        const int id = dist(rng);
+                                        if (!used[static_cast<std::size_t>(id)]) {
+                                            ids[n] = id;
+                                            break;
+                                        }
+                                    }
+                                    if (ids[n] < 0) {
+                                        for (int id = 0; id < 52; ++id) {
+                                            if (!used[static_cast<std::size_t>(id)]) {
+                                                ids[n] = id;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if (ids[n] >= 0) {
+                                        used[static_cast<std::size_t>(ids[n])] = true;
+                                    }
+                                }
+                                picked[static_cast<std::size_t>(k)] =
+                                    {ids[0], ids[1]};
+                            }
+                        }
+                    }
+
+                    int remCount = 0;
+                    for (int id : baseRemaining) {
+                        if (!used[static_cast<std::size_t>(id)]) {
+                            remaining[static_cast<std::size_t>(remCount++)] = id;
+                        }
+                    }
+                    for (int n = 0; n < leftN && n < remCount; ++n) {
+                        std::uniform_int_distribution<int> dist(n, remCount - 1);
+                        const int j = dist(rng);
+                        std::swap(remaining[static_cast<std::size_t>(n)],
+                                  remaining[static_cast<std::size_t>(j)]);
+                    }
+                    std::vector<Card<NumT>> pubCards = knownPub;
+                    pubCards.reserve(5);
+                    for (int n = 0; n < leftN && n < remCount; ++n) {
+                        const int id = remaining[static_cast<std::size_t>(n)];
+                        pubCards.push_back(Card<NumT>(
+                            static_cast<NumT>(id / 4),
+                            static_cast<SUIT>(id % 4)));
+                    }
+                    std::vector<std::vector<Card<NumT>>> simHands(
+                        static_cast<std::size_t>(playerNum));
+                    if (pi >= 0 && pi < playerNum) simHands[pi] = hands[pi];
+                    for (int k = 0; k < oppCount; ++k) {
+                        const auto& pick = picked[static_cast<std::size_t>(k)];
+                        const int seat = activeOpps[static_cast<std::size_t>(k)];
+                        simHands[static_cast<std::size_t>(seat)] = {
+                            Card<NumT>(static_cast<NumT>(pick.first / 4),
+                                       static_cast<SUIT>(pick.first % 4)),
+                            Card<NumT>(static_cast<NumT>(pick.second / 4),
+                                       static_cast<SUIT>(pick.second % 4)),
+                        };
+                    }
+                    const std::vector<int> winners =
+                        checkWinner(simHands, pubCards);
+                    const double share = winners.empty()
+                        ? 0.0 : 1.0 / static_cast<double>(winners.size());
+                    for (int winner : winners) {
+                        if (winner == pi) {
+                            localWin[static_cast<std::size_t>(t)] += share;
+                        }
+                    }
+                }
+            });
+        }
+        for (auto& thread : threads) thread.join();
+        double win = 0.0;
+        for (double value : localWin) win += value;
+        return win * 100.0 / static_cast<double>(simulations);
+    }
+}
+
+template<typename NumT>
+std::vector<double> Game<NumT>::calcWinRate(const int& simulations) const {
+    std::vector<double> win(playerNum, 0.0);
+    if (stateCode < 3) {
+        int known_pub_cards_num = (stateCode) ? stateCode + 2 : 0;
+        std::vector<Card<NumT>> deck_remain = deck_.remainingDeck(playerNum, known_pub_cards_num);
+
+        int num_threads = std::thread::hardware_concurrency();
+        if (num_threads == 0) num_threads = 4;
+        int per_thread = simulations / num_threads;
+
+        std::vector<std::uint64_t> threadSeeds(static_cast<std::size_t>(num_threads));
+        for (std::uint64_t& seed : threadSeeds) seed = rng_();
+
+        std::vector<std::vector<double>> local_win(num_threads, std::vector<double>(playerNum, 0.0));
+        std::vector<std::thread> threads;
+
+        for (int t = 0; t < num_threads; t++) {
+            threads.emplace_back([&, t]() {
+                std::mt19937 engin(static_cast<std::mt19937::result_type>(threadSeeds[t]));
+                int start = t * per_thread;
+                int end = (t == num_threads - 1) ? simulations : start + per_thread;
+
+                for (int i = start; i < end; i++) {
+                    auto tmp = deck_remain;
+                    std::shuffle(tmp.begin(), tmp.end(), engin);
+                    std::vector<Card<NumT>> board(tmp.begin(), tmp.begin() + 5 - known_pub_cards_num);
+                    const auto& pub = deck_.getPubCards();
+                    board.insert(board.end(), pub.begin(), pub.begin() + known_pub_cards_num);
+                    auto winners = checkWinner(hands, board);
+                    double share = 1.0 / winners.size();
+                    for (auto j : winners)
+                        local_win[t][j] += share;
+                }
+            });
+        }
+
+        for (auto& t : threads) t.join();
+
+        for (int t = 0; t < num_threads; t++)
+            for (int i = 0; i < playerNum; i++)
+                win[i] += local_win[t][i];
+    }
+
+    if (stateCode >= 3) {
+        auto winners = checkWinner(hands, deck_.getPubCards());
+        int n = winners.size();
+        if (n == 1) win[winners[0]] = 1.0 * simulations;
+    }
+
+    for (int i = 0; i < playerNum; i++)
+        win[i] = 100.0 * win[i] / simulations;
+    return win;
+}
+
+template<typename NumT>
+std::vector<int> Game<NumT>::checkWinner(const std::vector<std::vector<Card<NumT>>>& simHands, const std::vector<Card<NumT>>& publicCards) const {
+    if (static_cast<int>(simHands.size()) != playerNum) throw Error(3, "System Error: simHands size mismatch");
+    std::vector<int> res;
+    int bestRank = INT_MAX;     // rank越小牌型越大
+    for (int i = 0; i < playerNum; i++) {
+        if (!ftag[i]) {         // 排除fold玩家
+            std::vector<Card<NumT>> handCards = simHands[i];
+            handCards.insert(handCards.end(), publicCards.begin(), publicCards.end());
+            int rank = advancedEvaluate(handCards);
+            if (rank == INT_MAX) throw Error(4, "System Error: look up table failed");
+            if (rank < bestRank) {
+                res.clear();
+                bestRank = rank;
+                res.push_back(i);
+            } else if (rank == bestRank) {
+                res.push_back(i);
+            }
+        }
+    }
+    return res;
+}
 
 template<typename NumT>
 std::vector<int> Game<NumT>::getWinners(const std::vector<int>& eligiblePlayers) const {
@@ -299,7 +765,76 @@ Game<NumT>::~Game() {
 }
 
 
-#include "game/presentation.inc"
+// Included by game.cpp so template definitions share explicit instantiation.
+
+template<typename NumT>
+void Game<NumT>::show(std::ostream& out) const {
+    out << "================================================================" << std::endl;
+    out << holdem::cli::tr("  Public: ", "  公共牌：") << std::endl;
+    out << "			";
+    for (auto c : deck_.getPubCards()) out << c.toString() << " ";
+    out << std::endl;
+    out << holdem::cli::tr("   State:  ", "  阶段：  ") << holdem::cli::streetText(stateStr[stateCode], holdem::cli::chineseLanguage()) << std::endl;
+    out << holdem::cli::tr("     Pot:  ", "  底池：  ") << getPot() << std::endl;
+    if (stateCode >= 3 || isEnd()) {
+        auto sidePots = calculateSidePots();
+        if (sidePots.size() > 1) {
+            for (size_t pi = 0; pi < sidePots.size(); pi++) {
+                out << "    ";
+                if (pi == 0) out << holdem::cli::tr("Main", "主池");
+                else out << holdem::cli::tr("Side pot", "边池") << pi;
+                out << holdem::cli::tr(": ", "：")
+                    << sidePots[pi].amount
+                    << holdem::cli::tr(" chips [", " 筹码 [");
+                for (size_t j = 0; j < sidePots[pi].eligiblePlayers.size(); j++) {
+                    if (j > 0) out << ",";
+                    out << sidePots[pi].eligiblePlayers[j];
+                }
+                out << "]" << std::endl;
+            }
+        }
+    }
+    out << "----------------------------------------------------------------" << std::endl;
+    std::size_t nameWidth = 6;
+    std::size_t positionWidth = 4;
+    for (int i = 0; i < playerNum; ++i) {
+        nameWidth = std::max(
+            nameWidth, holdem::cli::displayWidth(players[i]->getName()));
+        positionWidth = std::max(
+            positionWidth,
+            holdem::cli::displayWidth(holdem::cli::positionText(pos[i], holdem::cli::chineseLanguage())));
+    }
+    auto win_rate = calcWinRate(20000);
+    for (int i = 0; i < playerNum; i++) {
+        if (i == active) out << " *";
+        else out << "  ";
+        out << holdem::cli::padRight(players[i]->getName(), nameWidth);
+        out << " ("
+            << holdem::cli::padRight(
+                   holdem::cli::positionText(pos[i], holdem::cli::chineseLanguage()), positionWidth)
+            << ") ";
+        out << holdem::cli::padLeft(std::to_string(players[i]->getChips()), 5)
+            << holdem::cli::tr(" chips:	", " 筹码:	");
+        for (int j = 0; j < 2; j++)
+            out << hands[i][j].toString() << ' ';
+        out << "	" << getPlayerCommited(i);
+        const std::string hand = holdem::handTypeDisplayText(
+            HandType<NumT>::evaluate(getHands(i)).displayData());
+        if (ftag[i])
+            out << holdem::cli::tr("	(fold)	", "	已弃牌	") << hand;
+        else
+            out << "	" << std::fixed << std::setprecision(2)
+                << win_rate[i] << "%	" << hand;
+        out << std::endl;
+    }
+    out << "================================================================" << std::endl;
+}
+
+template<typename NumT>
+void Game<NumT>::showPlayerView(std::ostream& out) const {
+    // 单机 CLI 与在线 CLI 共用同一套按座位脱敏的文本排版。
+    holdem::printTableSnapshot(out, snapshotForSeat(localViewSeat_));
+}
 
 template<typename NumT>
 int Game<NumT>::getPot() const {
@@ -310,9 +845,549 @@ int Game<NumT>::getPot() const {
     return temp;
 }
 
-#include "game/actions.inc"
+// Included by game.cpp so template definitions share explicit instantiation.
 
-#include "game/round_lifecycle.inc"
+template<typename NumT>
+DecisionRequest Game<NumT>::decisionRequest() const {
+    DecisionRequest request;
+    if (isEnd()) return request;
+
+    request.playerIndex = active;
+    request.human = localViewSeat_ >= 0 && active == localViewSeat_;
+    request.chipsToCall = getChipsToCall();
+    request.maxRaise = players[active]->getChips();
+
+    if (request.chipsToCall < 0) {
+        throw Error(5, "System Error: chipsToCall < 0");
+    }
+    const bool canRaise = raiseRights[active]
+        && request.maxRaise > request.chipsToCall;
+    if (request.chipsToCall == 0) {
+        request.legalActions = {CALL};
+    } else if (request.chipsToCall < request.maxRaise) {
+        request.legalActions = {FOLD, CALL};
+    } else {
+        request.legalActions = {FOLD, CALL};
+    }
+    if (canRaise) {
+        request.legalActions.push_back(RAISE);
+    }
+
+    if (std::find(request.legalActions.begin(), request.legalActions.end(), RAISE)
+            != request.legalActions.end()) {
+        const int fullRaiseMinimum =
+            request.chipsToCall + lastFullRaiseSize;
+        request.minRaise = std::min(fullRaiseMinimum, request.maxRaise);
+    }
+    return request;
+}
+
+template<typename NumT>
+gameInfo<NumT> Game<NumT>::currentDecision() const {
+    if (isEnd()) throw Error(7, "System Error: round has ended");
+
+    const DecisionRequest request = decisionRequest();
+    int activePlayers = 0;
+    for (int i = 0; i < playerNum; i++)
+        if (!ftag[i] && !atag[i]) activePlayers++;
+
+    // Field-by-field assignment instead of a designated-initializer list:
+    // designated initializers are C++20, which MSVC rejects under this
+    // project's C++17 baseline and GCC only tolerates as an extension.
+    gameInfo<NumT> info{};
+    info.playerNum = playerNum;
+    info.remainPlayerNum = activePlayers;
+    info.stateCode = stateCode;
+    info.pot = getPot();
+    info.chipsToCall = request.chipsToCall;
+    info.playerCommited = getPlayerCommited(active);
+    info.winRate = calcEquity(active, 12288);
+    info.positionStr = pos[active];
+    info.handCards = hands[active];
+    info.publicCards = getKnownPubCards();
+    info.handType = HandType<NumT>::evaluate(getHands(active));
+    info.legalActions = request.legalActions;
+    info.raiseCount = raiseCount;
+
+    info.minRaise = request.minRaise;
+    info.maxRaise = request.maxRaise;
+    info.currentBet = commit[stateCode];
+    info.committedThisStreet = chips[active][stateCode];
+    info.playersBehind = preflopSeatBehind(active);
+    info.bigBlind = rules_.bigBlind;
+    info.smallBlind = rules_.smallBlind;
+
+    int nonFolded = 0;
+    int limpers = 0;
+    int minRemaining = INT_MAX;
+    int minTotal = INT_MAX;
+    for (int i = 0; i < playerNum; ++i) {
+        if (ftag[i]) continue;
+        ++nonFolded;
+        const int remaining = players[i]->getChips();
+        const int total = remaining + getPlayerCommited(i);
+        minRemaining = std::min(minRemaining, remaining);
+        minTotal = std::min(minTotal, total);
+    }
+    info.nonFoldedPlayers = nonFolded;
+    info.effectiveStack = minRemaining == INT_MAX ? 0 : minRemaining;
+    info.effectiveStackBB = (minTotal != INT_MAX && rules_.bigBlind > 0)
+        ? static_cast<double>(minTotal) / rules_.bigBlind : 0.0;
+    const int potNow = info.pot;
+    info.spr = (potNow > 0 && minRemaining != INT_MAX)
+        ? static_cast<double>(minRemaining) / potNow : 0.0;
+    info.inPosition = seatInPosition(active);
+    info.isPreflopAggressor = preflopAggressor_ == active;
+    info.preflopAggressorBehind = (preflopAggressor_ >= 0
+        && preflopAggressor_ < playerNum)
+        ? preflopSeatBehind(preflopAggressor_) : -1;
+    info.facingAllIn = (lastBet >= 0 && lastBet != active
+        && lastBet < playerNum && !ftag[lastBet] && atag[lastBet]);
+    for (const actInfo& action : handActions_) {
+        if (action.stateCode == 0 && action.act == CALL
+            && action.betAmount > 0) {
+            ++limpers;
+        }
+    }
+    info.limpers = limpers;
+    return info;
+}
+
+template<typename NumT>
+void Game<NumT>::fold() {
+    ftag[active] = 1;
+    checkState();
+}
+
+template<typename NumT>
+void Game<NumT>::call(const int& amount) {
+    chips[active][stateCode] += amount;
+    ctag[active] = true;
+    checkState();
+}
+
+template<typename NumT>
+void Game<NumT>::bet(const int& chip) {
+    const int previousCommit = commit[stateCode];
+    const bool allIn = atag[active];
+    chips[active][stateCode] += chip;
+    const int newCommit = chips[active][stateCode];
+    const int raiseSize = newCommit - previousCommit;
+    commit[stateCode] = newCommit;
+
+    // 只有达到上一次完整加注幅度的下注才重新开放所有玩家的加注权。
+    // 不足幅度的 all-in 只提高跟注额，不恢复已行动玩家的 RAISE 权限。
+    if (!allIn || raiseSize >= lastFullRaiseSize) {
+        lastFullRaiseSize = raiseSize;
+        for (int i = 0; i < playerNum; i++) {
+            if (!ftag[i] && !atag[i]) raiseRights[i] = true;
+        }
+    }
+    for (int i = 0; i < playerNum; i++) {
+        if (!atag[i]) ctag[i] = false; // 加注将清空其他人的check tag
+    }
+    ctag[active] = true;
+    raiseRights[active] = false;
+    lastBet = active;
+    raiseCount++;
+    checkState();
+}
+
+template<typename NumT>
+void Game<NumT>::applyAction(const ActionCommand& command) {
+    int actidx = active;
+    int sc = stateCode;
+    int chipsToCall = getChipsToCall();
+    int playerChips = players[active]->getChips();
+    ACTION action = command.action;
+    int betAmount = command.amount;
+
+    switch (action) {
+    default:
+        throw Error(6, "System Error: Invalid action.");
+    case FOLD:
+        fold(); break;
+    case CALL:
+        if (chipsToCall >= playerChips) {
+            atag[active] = true; // 全下跟注
+            players[active]->setChips(0);
+            betAmount = playerChips;
+            call(playerChips);
+        } else {
+            players[active]->decChips(chipsToCall);
+            betAmount = chipsToCall;
+            call(chipsToCall);
+        }
+        break;
+    case RAISE:
+        if (betAmount > playerChips) {
+            throw Error(10, "User Error: bet amount exceeds player chips.");
+        }
+        if (betAmount == playerChips) {
+            atag[active] = true;
+            players[active]->setChips(0);
+            if (playerChips <= chipsToCall) { // 全下跟注
+                action = CALL;
+                call(playerChips);
+                break;
+            }
+        } else if (betAmount <= chipsToCall) {
+            throw Error(10, "User Error: Invalid bet amount.");
+        } else {
+            players[active]->decChips(betAmount);
+        }
+        bet(betAmount);
+        break;
+    }
+
+    // 若本次动作刚好收街，checkState() 已为下一条街重置所有加注权；
+    // 这里再清一次会把“上一街最后行动者”的新街加注权错误关闭。
+    // 只在仍处于同一街时清理行动者的加注权。
+    if (stateCode == sc) {
+        raiseRights[actidx] = false;
+    }
+    // 最后记录操作历史，确保记录到准确的信息
+    const actInfo record{actidx, sc, action, betAmount};
+    players[actidx]->addActionHistory(record);
+    handActions_.push_back(record);
+    if (sc == 0 && action == RAISE) {
+        preflopAggressor_ = actidx;
+    }
+    if (g_log) {
+        std::string actStr = action2str(action);
+        if (action == RAISE)
+            actStr += " " + std::to_string(betAmount);
+        g_log->writeLine("  [" + std::string(stateStr[sc]) + "] " + players[actidx]->getName() + ": " + actStr);
+    }
+}
+
+template<typename NumT>
+void Game<NumT>::submitAction(const ActionCommand& command) {
+    if (isEnd()) throw Error(7, "System Error: round has ended");
+
+    const auto request = decisionRequest();
+    if (std::find(request.legalActions.begin(), request.legalActions.end(), command.action)
+            == request.legalActions.end()) {
+        throw Error(6, "System Error: action is not legal in the current state.");
+    }
+    if (command.action == RAISE
+            && (command.amount < request.minRaise || command.amount > request.maxRaise)) {
+        throw Error(10, "User Error: invalid bet amount.");
+    }
+    applyAction(command);
+}
+
+template<typename NumT>
+SeatKind Game<NumT>::seatKind(int seat) const {
+    if (seat < 0 || seat >= playerNum) {
+        throw Error(102, "System Error: seat index is out of range");
+    }
+    return seatKinds_[static_cast<std::size_t>(seat)];
+}
+
+template<typename NumT>
+void Game<NumT>::submitActionForSeat(int seat, const ActionCommand& command) {
+    if (seat < 0 || seat >= playerNum) {
+        throw Error(102, "System Error: seat index is out of range");
+    }
+    if (isEnd()) {
+        throw Error(7, "System Error: round has ended");
+    }
+    if (seat != active) {
+        throw Error(11, "System Error: action does not come from the active seat");
+    }
+    submitAction(command);
+}
+
+template<typename NumT>
+void Game<NumT>::advanceBot() {
+    if (isEnd()) throw Error(7, "System Error: round has ended");
+    if (!isBotTurn()) throw Error(8, "System Error: active seat is not a bot.");
+
+    const auto info = currentDecision();
+    const DecisionRequest request = decisionRequest();
+    int betAmount = 0;
+    ACTION action = players[active]->makeAction(info, betAmount);
+
+    // Bot 的启发式可能给出当前规则不允许的动作（例如短 all-in 后
+    // 加注权已关闭，或加注额低于新的最小完整加注）。服务端/离线
+    // 引擎都必须把它降级为合法的跟注或弃牌，而不是让回合卡住。
+    const bool canRaise =
+        std::find(request.legalActions.begin(), request.legalActions.end(),
+                  RAISE) != request.legalActions.end();
+    if (action == RAISE) {
+        if (!canRaise) {
+            action = CALL;
+            betAmount = 0;
+        } else {
+            betAmount = std::clamp(
+                betAmount, request.minRaise, request.maxRaise);
+            if (betAmount <= request.chipsToCall) {
+                action = CALL;
+                betAmount = 0;
+            }
+        }
+    }
+    submitAction({action, betAmount});
+}
+
+template<typename NumT>
+void Game<NumT>::toAct() {
+    const auto info = currentDecision();
+    int betAmount = 0;
+    ACTION action = players[active]->makeAction(info, betAmount);
+    if (action == RAISE) {
+        betAmount = std::min(betAmount, players[active]->getChips());
+        if (!isHumanTurn() && betAmount <= info.chipsToCall) action = CALL;
+    }
+    submitAction({action, betAmount});
+}
+
+// Included by game.cpp so template definitions share explicit instantiation.
+
+template<typename NumT>
+TableSnapshot Game<NumT>::snapshotForSeat(int viewerSeat) const {
+    if (viewerSeat < -1 || viewerSeat >= playerNum) {
+        throw Error(102, "System Error: view seat is out of range");
+    }
+    TableSnapshot result;
+    result.stateCode = stateCode;
+    result.state = stateStr[stateCode];
+    result.pot = getPot();
+    result.dealerIndex = dealer;
+    result.activePlayerIndex = isEnd() ? -1 : active;
+    result.humanPlayerIndex = viewerSeat;
+    result.roundEnded = isEnd();
+    result.roundSettled = roundSettled;
+    result.awaitingHumanAction =
+        !isEnd() && viewerSeat >= 0 && active == viewerSeat;
+    if (!isEnd() && viewerSeat >= 0 && viewerSeat == active) {
+        result.decision = decisionRequest();
+    }
+
+    for (const auto& card : deck_.getPubCards()) {
+        CardSnapshot cardView;
+        cardView.visible = card.show;
+        if (cardView.visible) {
+            cardView.rank = static_cast<int>(card.getNum());
+            cardView.suit = static_cast<int>(card.getSuit());
+        }
+        result.publicCards.push_back(cardView);
+    }
+
+    int nonFoldedPlayers = 0;
+    for (int i = 0; i < playerNum; ++i) {
+        if (!ftag[i]) ++nonFoldedPlayers;
+    }
+    // 只有至少两名未弃牌玩家进入比牌时才公开底牌；其他人全部弃牌时，
+    // 最后赢家亮牌属于主动 show，当前协议不提供该动作，因此保持隐藏。
+    const bool showdown = isEnd() && nonFoldedPlayers >= 2;
+
+    for (int i = 0; i < playerNum; i++) {
+        PlayerSnapshot playerView;
+        playerView.index = i;
+        playerView.name = players[i]->getName();
+        playerView.position = pos[i];
+        playerView.chips = players[i]->getChips();
+        playerView.committed = getPlayerCommited(i);
+        playerView.folded = ftag[i];
+        playerView.allIn = atag[i];
+        playerView.active = !isEnd() && i == active;
+        playerView.human = viewerSeat >= 0 && i == viewerSeat;
+        playerView.lastAction = players[i]->getLastAction();
+        playerView.hasLastAction = playerView.lastAction.id >= 0;
+
+        // 自己的底牌始终可见；即使已弃牌，结束阶段也应能看到自己的牌。
+        // 其他玩家仅在真正比牌（至少两名未弃牌）时公开。
+        const bool revealCards = (viewerSeat >= 0 && i == viewerSeat)
+            || (showdown && !ftag[i]);
+        if (revealCards)
+            playerView.handType = HandType<NumT>::evaluate(getHands(i)).displayData();
+        for (const auto& card : hands[i]) {
+            CardSnapshot cardView;
+            cardView.visible = revealCards;
+            if (revealCards) {
+                cardView.rank = static_cast<int>(card.getNum());
+                cardView.suit = static_cast<int>(card.getSuit());
+            }
+            playerView.cards.push_back(cardView);
+        }
+        result.players.push_back(std::move(playerView));
+    }
+
+    result.sidePots = calculateSidePots();
+    if (isEnd()) {
+        result.pot = 0;
+        for (const SidePot& sidePot : result.sidePots)
+            result.pot += sidePot.amount;
+    }
+    return result;
+}
+
+template<typename NumT>
+TableSnapshot Game<NumT>::snapshot() const {
+    TableSnapshot result = snapshotForSeat(localViewSeat_);
+    // 兼容离线前端：本地视图在未结束时仍携带当前行动的决策信息。
+    // 在线视图请使用 snapshotForSeat(seat)，非行动座位不会收到 decision。
+    if (localViewSeat_ >= 0 && !isEnd()) {
+        result.decision = decisionRequest();
+    }
+    return result;
+}
+
+template<typename NumT>
+RoundResult Game<NumT>::settleRound() {
+    if (!isEnd()) return {};
+    if (roundSettled) return roundResult_;
+
+    roundResult_ = {};
+    roundResult_.settled = true;
+    std::vector<int> contributions(static_cast<size_t>(playerNum));
+    std::vector<bool> folded(static_cast<size_t>(playerNum));
+    for (int i = 0; i < playerNum; ++i) {
+        contributions[static_cast<size_t>(i)] = getPlayerCommited(i);
+        folded[static_cast<size_t>(i)] = ftag[i];
+    }
+    holdem::PotCalculation calculation = holdem::calculatePots(contributions, folded);
+    const auto& sidePots = calculation.pots;
+
+    for (const PlayerAward& refund : calculation.refunds) {
+        if (refund.playerIndex < 0 || refund.playerIndex >= playerNum
+            || refund.amount <= 0) continue;
+        players[refund.playerIndex]->addChips(refund.amount);
+        roundResult_.refunds.push_back(refund);
+        if (g_log) {
+            g_log->writeLine(players[refund.playerIndex]->getName()
+                + " - uncalled bet returned: "
+                + std::to_string(refund.amount) + " chips");
+        }
+    }
+
+    for (size_t pi = 0; pi < sidePots.size(); pi++) {
+        const auto& sidePot = sidePots[pi];
+        PotResult potResult;
+        potResult.amount = sidePot.amount;
+        potResult.eligiblePlayers = sidePot.eligiblePlayers;
+        potResult.winners = getWinners(sidePot.eligiblePlayers);
+        if (potResult.winners.empty()) continue;
+
+        // 奇数筹码从按钮左手第一位赢家开始逐人分配，而不是按座位
+        // 编号把全部余数给第一个人。
+        const int firstLeftOfDealer = (dealer + 1) % playerNum;
+        std::sort(potResult.winners.begin(), potResult.winners.end(),
+                  [firstLeftOfDealer, count = playerNum](int left, int right) {
+            const int leftOrder =
+                (left - firstLeftOfDealer + count) % count;
+            const int rightOrder =
+                (right - firstLeftOfDealer + count) % count;
+            return leftOrder < rightOrder;
+        });
+        const int share = sidePot.amount / static_cast<int>(potResult.winners.size());
+        const int remainder = sidePot.amount - share * static_cast<int>(potResult.winners.size());
+        for (size_t i = 0; i < potResult.winners.size(); i++) {
+            const int award = share + (static_cast<int>(i) < remainder ? 1 : 0);
+            const int winner = potResult.winners[i];
+            players[winner]->addChips(award);
+            potResult.awards.push_back({winner, award});
+        }
+
+        if (g_log) {
+            const std::string potLabel = pi == 0 ? "Main pot" : "Side pot " + std::to_string(pi);
+            std::string logStr = potLabel + " (" + std::to_string(sidePot.amount) + " chips) - eligible: [";
+            for (size_t i = 0; i < sidePot.eligiblePlayers.size(); i++) {
+                if (i > 0) logStr += ", ";
+                logStr += players[sidePot.eligiblePlayers[i]]->getName();
+            }
+            logStr += "] - winners: ";
+            for (size_t i = 0; i < potResult.winners.size(); i++) {
+                if (i > 0) logStr += ", ";
+                logStr += players[potResult.winners[i]]->getName();
+            }
+            g_log->writeLine(logStr);
+        }
+        roundResult_.pots.push_back(std::move(potResult));
+    }
+
+    for (int i = 0; i < playerNum; ++i) {
+        if (players[i]->getChips() != 0) continue;
+        const SeatKind kind = seatKinds_[i];
+        const bool shouldRebuy =
+            (kind == SeatKind::LocalHuman && rules_.autoRebuyLocalOnBust)
+            || (kind == SeatKind::RemoteHuman && rules_.autoRebuyRemoteOnBust);
+        if (!shouldRebuy) continue;
+
+        players[i]->setChips(inic);
+        if (kind == SeatKind::LocalHuman) {
+            roundResult_.humanToppedUp = true;
+            if (g_log)
+                g_log->writeLine("Unfortunately, you lost all chips. Chips Topped up.");
+        } else if (g_log) {
+            g_log->writeLine(players[i]->getName()
+                + " busted and was re-bought.");
+        }
+    }
+    roundSettled = true;
+    return roundResult_;
+}
+
+template<typename NumT>
+void Game<NumT>::afterEnd() {
+    if (!isEnd()) return;
+
+    // 终端输出
+    std::cout << holdem::cli::tr("Game Over! Final Results:", "本局结束！最终结果：") << std::endl;
+    show();
+    const RoundResult result = settleRound();
+
+    for (size_t pi = 0; pi < result.pots.size(); pi++) {
+        const auto& pot = result.pots[pi];
+        const std::string potLabel =
+            (pi == 0) ? holdem::cli::tr("Main", "主池") : (holdem::cli::tr("Side pot ", "边池 ") + std::to_string(pi));
+        std::cout << potLabel << holdem::cli::tr(" (", "（")
+                  << pot.amount
+                  << holdem::cli::tr(" chips) - ", " 筹码） - ");
+        for (size_t i = 0; i < pot.awards.size(); i++) {
+            if (i > 0) std::cout << holdem::cli::tr(", ", "，");
+            std::cout << players[pot.awards[i].playerIndex]->getName()
+                      << holdem::cli::tr(" won ", " 赢得 ") << pot.awards[i].amount;
+        }
+        std::cout << std::endl;
+    }
+
+    if (result.humanToppedUp) {
+        std::cout << holdem::cli::tr("Unfortunately, you lost all chips. Chips Topped up.", "你的筹码已耗尽，已自动重新买入。") << std::endl;
+    }
+}
+
+template<typename NumT>
+void Game<NumT>::nextRound() {
+    if (g_log) g_log->writeLine("--- New Round ---");
+    stateCode = 0;
+    roundSettled = false;
+    roundResult_ = {};
+    dealer = (dealer + 1) % playerNum;
+    active = (dealer + 3) % playerNum;
+    reset_tags();
+    pos.step();
+    for (int i = 0; i < playerNum; i++) {
+        players[i]->addActionHistory(actInfo());
+        if (seatKinds_[i] == SeatKind::Bot && rules_.topUpBotsEachHand
+            && players[i]->getChips() < inic) {
+            players[i]->setChips(inic);  // 每轮给 Bot 补筹码
+        }
+    }
+    init_blinds();
+    deck_.reset();
+    deck_.shuffle(rng_);
+    deck_.deal(playerNum, hands);
+    if (isEnd()) deck_.setShow(stateCode);
+    if (localViewSeat_ >= 0) {
+        hands[localViewSeat_][0].show = 1;
+        hands[localViewSeat_][1].show = 1;
+    }
+}
+
+// 显式实例化
 
 template class Game<CARDNUM>;
 template class Game<SHORT_CARDNUM>;

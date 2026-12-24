@@ -248,6 +248,10 @@ if(HOLDEM_BUILD_GUI)
     add_executable(holdem_gui
         ${HOLDEM_EUI_APP_MAIN}
         src/gui/app.cpp
+        src/gui/app_online.cpp
+        src/gui/app_settings.cpp
+        src/gui/app_setup_view.cpp
+        src/gui/app_views.cpp
         src/gui/local_host.cpp
         src/gui/presentation.cpp
         ${HOLDEM_GUI_PLATFORM_SOURCES}
