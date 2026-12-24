@@ -88,6 +88,8 @@ int main() {
             assert(preflop::isoRange(depth, behind).any());
             assert(preflop::threeBetRange(depth, behind).any());
             assert(preflop::threeBetMixedRange(depth, behind).any());
+            assert(preflop::openShoveRange(depth, behind).any());
+            assert(preflop::threeBetShoveRange(depth, behind).any());
             assert(preflop::callOpenRange(depth, behind, 8, true).any());
             assert(preflop::callOpenRange(depth, behind, 2, false).any());
         }
@@ -206,6 +208,200 @@ int main() {
         info.handCards = {card(CARDNUM::NUM_7, SUIT::SPA),
                           card(CARDNUM::NUM_2, SUIT::HEA)};
         assert(act(bot, info).first == FOLD);
+    }
+
+    // ---- 翻前 v4：15-40BB 短码与翻前细节（PLAN 6.1）----
+    {
+        // 20BB 面对 3bet：A5s 不在 4bet-shove 范围也不在 call-3bet 范围 →
+        // 直接弃牌；不再“小额 4bet 后被弃”（若加注必须 maxRaise 全下，见 QQ）。
+        auto info = baseInfo();
+        info.effectiveStackBB = 20.0;
+        info.effectiveStack = 40;
+        info.maxRaise = 40;
+        info.raiseCount = 2;
+        info.chipsToCall = 10;
+        info.currentBet = 10;
+        info.preflopAggressorBehind = 2; // BTN 3bet
+        info.handCards = {card(CARDNUM::ACE, SUIT::SPA),
+                          card(CARDNUM::NUM_5, SUIT::SPA)}; // A5s
+        assert(act(bot, info).first == FOLD);
+
+        // QQ 在 4bet-shove 范围 → 直接全下（betAmount == maxRaise）。
+        info.handCards = {card(CARDNUM::QUEEN, SUIT::SPA),
+                          card(CARDNUM::QUEEN, SUIT::HEA)};
+        const auto [qqAction, qqAmount] = act(bot, info);
+        assert(qqAction == RAISE);
+        assert(qqAmount == info.maxRaise);
+    }
+    {
+        // 20BB BTN 开牌使用 40BB 表：J7s 在 kOpen40 BTN 表（J7s+）→ 加注；
+        // 100BB BTN 表只有 J8s+，同手牌弃牌。
+        auto info = baseInfo();
+        info.playersBehind = 2;
+        info.positionStr = "  D  ";
+        info.handCards = {card(CARDNUM::JACK, SUIT::SPA),
+                          card(CARDNUM::NUM_7, SUIT::SPA)}; // J7s
+        info.effectiveStackBB = 20.0;
+        info.effectiveStack = 40;
+        info.maxRaise = 40;
+        assert(act(bot, info).first == RAISE);
+
+        info.effectiveStackBB = 100.0;
+        info.effectiveStack = 200;
+        info.maxRaise = 200;
+        assert(act(bot, info).first == FOLD);
+    }
+    {
+        // 15-40BB 开牌尺度比深码小（BTN 基础 2.2BB vs 2.5BB）：KQo 在 20BB
+        // 开 4 筹码、100BB 开 5 筹码。
+        auto info = baseInfo();
+        info.playersBehind = 2;
+        info.positionStr = "  D  ";
+        info.handCards = {card(CARDNUM::KING, SUIT::SPA),
+                          card(CARDNUM::QUEEN, SUIT::HEA)}; // KQo
+        info.effectiveStackBB = 20.0;
+        info.effectiveStack = 40;
+        info.maxRaise = 40;
+        const auto [open20, amount20] = act(bot, info);
+        assert(open20 == RAISE);
+        assert(amount20 == 4);
+
+        info.effectiveStackBB = 100.0;
+        info.effectiveStack = 200;
+        info.maxRaise = 200;
+        const auto [open100, amount100] = act(bot, info);
+        assert(open100 == RAISE);
+        assert(amount100 == 5);
+    }
+    {
+        // 15-40BB 3bet 尺度：OOP 不再固定 4x。QQ vs BTN 开牌（20BB、OOP）：
+        // target = currentBet * 3.0 = 15（旧 4x 会是 20）。
+        auto info = baseInfo();
+        info.effectiveStackBB = 20.0;
+        info.effectiveStack = 40;
+        info.maxRaise = 40;
+        info.raiseCount = 1;
+        info.chipsToCall = 5;
+        info.currentBet = 5;
+        info.inPosition = false;
+        info.preflopAggressorBehind = 2; // BTN 开牌
+        info.handCards = {card(CARDNUM::QUEEN, SUIT::SPA),
+                          card(CARDNUM::QUEEN, SUIT::HEA)};
+        const auto [action, amount] = act(bot, info);
+        assert(action == RAISE);
+        assert(amount == 15); // 3x，而非 4x(20)
+
+        // commit-aware：加注投入达 maxRaise 的 55% → 直接全下。
+        // currentBet=10 → target=30 ≥ 0.55*40=22 → 全下 40，不留尴尬短筹码。
+        info.currentBet = 10;
+        info.chipsToCall = 10;
+        const auto [action2, amount2] = act(bot, info);
+        assert(action2 == RAISE);
+        assert(amount2 == info.maxRaise);
+    }
+    {
+        // ≤15BB push/fold：EP 与 BTN 开牌全下范围不同——76s 在 EP 弃牌
+        // （kShortOpen EP 表无 76s），在 BTN 全下。
+        auto info = baseInfo();
+        info.effectiveStackBB = 10.0;
+        info.effectiveStack = 20;
+        info.maxRaise = 20;
+        info.handCards = {card(CARDNUM::NUM_7, SUIT::SPA),
+                          card(CARDNUM::NUM_6, SUIT::SPA)}; // 76s
+        info.playersBehind = 6;
+        info.positionStr = " UTG ";
+        assert(act(bot, info).first == FOLD);
+
+        info.playersBehind = 2;
+        info.positionStr = "  D  ";
+        const auto [action, amount] = act(bot, info);
+        assert(action == RAISE);
+        assert(amount == info.maxRaise); // push/fold：直接全下
+    }
+    {
+        // ≤15BB 面对全下：QQ/AKo 在 re-shove 范围但无法再加注
+        // （maxRaise == chipsToCall）→ CALL；72o 范围外且胜率 30% 低于
+        // 底池赔率 40%+2% → FOLD。
+        auto info = baseInfo();
+        info.effectiveStackBB = 10.0;
+        info.effectiveStack = 20;
+        info.maxRaise = 20;
+        info.raiseCount = 1;
+        info.chipsToCall = 20;
+        info.currentBet = 20;
+        info.minRaise = 20;
+        info.pot = 30;
+        info.facingAllIn = true;
+        info.preflopAggressorBehind = 2;
+        info.legalActions = {FOLD, CALL};
+        info.handCards = {card(CARDNUM::QUEEN, SUIT::SPA),
+                          card(CARDNUM::QUEEN, SUIT::HEA)};
+        assert(act(bot, info).first == CALL);
+
+        info.handCards = {card(CARDNUM::ACE, SUIT::SPA),
+                          card(CARDNUM::KING, SUIT::HEA)};
+        assert(act(bot, info).first == CALL); // AKo 同在 re-shove 范围
+
+        info.handCards = {card(CARDNUM::NUM_7, SUIT::SPA),
+                          card(CARDNUM::NUM_2, SUIT::HEA)}; // 72o
+        info.winRate = 30.0; // 底池赔率 20/50 = 0.40 > 0.30 + 0.02
+        assert(act(bot, info).first == FOLD);
+    }
+    {
+        // CO/BTN 单 limper：用 isoRange 加注。65s 在 CO 无 limper 时弃牌
+        // （openRange 无 65s），有 limper 时隔离加注（kIsoExtra 含 65s）：
+        // (2.5 + 1) * 2 = 7。
+        auto info = baseInfo();
+        info.playersBehind = 3;
+        info.positionStr = " C O ";
+        info.handCards = {card(CARDNUM::NUM_6, SUIT::SPA),
+                          card(CARDNUM::NUM_5, SUIT::SPA)}; // 65s
+        assert(act(bot, info).first == FOLD); // 无 limper：openRange 外
+
+        info.limpers = 1;
+        const auto [action, amount] = act(bot, info);
+        assert(action == RAISE);
+        assert(amount == 7);
+
+        // BTN 98s 有 limper 时同样加注（98s 在 openRange 内）。
+        info.playersBehind = 2;
+        info.positionStr = "  D  ";
+        info.handCards = {card(CARDNUM::NUM_9, SUIT::SPA),
+                          card(CARDNUM::NUM_8, SUIT::SPA)}; // 98s
+        const auto [btnAction, btnAmount] = act(bot, info);
+        assert(btnAction == RAISE);
+        assert(btnAmount == 7);
+    }
+    {
+        // BB 防守使用专属底池赔率表 kCallOpenBB，与普通 OOP 位置分流：
+        // 76s 在 BB 面对 EP 开牌跟注，同手牌 CO（OOP 非 BB）弃牌。
+        auto info = baseInfo();
+        info.playersBehind = 0;
+        info.positionStr = " B B ";
+        info.raiseCount = 1;
+        info.chipsToCall = 3;
+        info.currentBet = 5;
+        info.committedThisStreet = 2;
+        info.preflopAggressorBehind = 6; // EP 开牌
+        info.handCards = {card(CARDNUM::NUM_7, SUIT::SPA),
+                          card(CARDNUM::NUM_6, SUIT::SPA)}; // 76s
+        assert(act(bot, info).first == CALL);
+
+        info.playersBehind = 3;
+        info.positionStr = " C O ";
+        assert(act(bot, info).first == FOLD);
+    }
+    {
+        // 注：overlimpRange 当前被 isoRange（= openRange ∪ kIsoExtra）在全部
+        // depth 与 behind(1..3) 下包含，“单 limper overlimp”分支在现有表
+        // 下不可达。此断言锁定该包含关系；若未来调整范围表使 overlimp 真正
+        // 生效，需同步更新本断言与对应行为测试。
+        for (int depth = 1; depth <= 4; ++depth) {
+            for (int behind = 1; behind <= 3; ++behind) {
+                assert((preflop::overlimpRange(depth)
+                        & ~preflop::isoRange(depth, behind)).none());
+            }
+        }
     }
 
     // ---- 翻后：价值加注 / 赔率跟注 / 弃牌 ----
