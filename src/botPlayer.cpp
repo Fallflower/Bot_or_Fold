@@ -81,6 +81,40 @@ const preflop::HandMask& deepFourBetBluff() {
     return mask;
 }
 
+// ---- 翻后加注 / 诈唬参数常量（集中便于对弈校准）----
+// 底池比例加注：价值加注 flop/turn IP 0.65 / OOP 0.70、river 0.75；
+// 半诈唬加注 0.55；多人池 0.70。
+constexpr double kValueRaiseFlopTurnIp = 0.65;
+constexpr double kValueRaiseFlopTurnOop = 0.70;
+constexpr double kValueRaiseRiverFrac = 0.75;
+constexpr double kSemiBluffRaiseFrac = 0.55;
+constexpr double kMultiwayRaiseFrac = 0.70;
+// 面对 >=3 次加注：仅超强牌力继续加注。
+constexpr double kSuperStrongEquity = 0.85;
+// ACE 在 CARDNUM / SHORT_CARDNUM 中取值均为 12。
+constexpr int kAceRankValue = 12;
+
+// 河牌诈唬频率：理论比例 f/(1+2f) 为下注范围中诈唬的目标占比（对手跟注的
+// 盈亏平衡点），再按 Bot 下注范围中价值牌的近似占比换算为单手概率；IP 限
+// 制在 [0.05, 0.35]，OOP 减半；持有 A（阻断对手强范围/弃牌候选）略降频。
+double riverBluffProbability(double betFraction, bool inPosition,
+                             bool holdsAce) {
+    constexpr double kValueShare = 0.40; // 下注范围中价值牌的近似占比
+    constexpr double kMinIp = 0.05;
+    constexpr double kMaxIp = 0.35;
+    constexpr double kAceBlockerFactor = 0.90;
+    const double share = betFraction / (1.0 + 2.0 * betFraction);
+    // 下注范围中诈唬占比 = share、价值牌 = kValueShare →
+    // 全部手牌中诈唬占比 = share*kValueShare/(1-share)；
+    // 弱牌在全部手牌中占比 = 1-kValueShare → 单手概率。
+    const double perHand = share * kValueShare
+        / ((1.0 - share) * (1.0 - kValueShare));
+    double p = std::clamp(perHand, kMinIp, kMaxIp);
+    if (!inPosition) p *= 0.5;
+    if (holdsAce) p *= kAceBlockerFactor;
+    return p;
+}
+
 } // namespace
 
 template<typename NumT>
@@ -489,61 +523,82 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
                                                  info.publicCards, street);
     const bool allInCommit = info.facingAllIn
         || (info.maxRaise > 0 && toCall * 2 >= info.maxRaise);
+    // 约定：realization 仅用于跟注/弃牌与全下决策；价值下注/加注阈值使用
+    // 原始胜率 equity，不使用实现率（见 PLAN Step 4.3）。
     const double realization = equityRealization(
         street, ip, opponents, features.strongDraw, info.spr, allInCommit);
     const double realized = equity * realization;
     const double potOdds = (pot + toCall) > 0
         ? static_cast<double>(toCall) / (pot + toCall) : 1.0;
+    // 面对再加注（raiseCount>=2）：对手范围更强，跟注保证金更严。
+    const bool facingRaise = toCall > 0 && info.raiseCount >= 2;
     double callMargin = ip ? 0.0 : 0.02;
     if (opponents == 2) callMargin += 0.03;
     else if (opponents >= 3) callMargin += 0.06;
+    if (facingRaise) callMargin += 0.03;
     const double valueThreshold = valueBetThreshold(street, opponents);
-    const int bb = info.bigBlind > 0 ? info.bigBlind : 2;
     const bool canRaise = std::find(info.legalActions.begin(),
                                     info.legalActions.end(), RAISE)
         != info.legalActions.end();
+    // 面对全下：禁止任何 RAISE（legalize 兜底，策略层也不产生加注意图）。
+    const bool allowRaise = canRaise && !info.facingAllIn;
     const auto roll = [&](double probability) {
         return pct() < static_cast<int>(std::lround(probability * 100.0));
     };
-    const auto makeBet = [&](double potFraction) {
-        const double raw = std::max(1.0, static_cast<double>(pot) * potFraction);
+    // 统一底池比例额度：fraction 相对 (pot + toCall) 的比例。
+    // 无人下注时 toCall=0，即纯底池比例下注。
+    const auto potSizedAmount = [&](double fraction) {
+        const double raw = std::max(
+            1.0, fraction * static_cast<double>(pot + toCall));
         const long long rounded = static_cast<long long>(std::llround(raw));
         return static_cast<int>(std::min<long long>(rounded, INT_MAX));
+    };
+    // 面对下注的加注额度：跟注 + 底池比例加注部分，经 commit-aware 转全下。
+    const auto potRaiseAmount = [&](double fraction) {
+        return commitAwareRaise(info.maxRaise,
+                                toCall + potSizedAmount(fraction));
     };
     const auto setBet = [&](int targetStreetTotal) {
         betAmount = targetStreetTotal - info.committedThisStreet;
     };
-    const auto setRaiseFromCurrent = [&](double multiplier) {
-        const int current = std::max(info.currentBet, bb);
-        int target = static_cast<int>(
-            std::llround(static_cast<double>(current) * multiplier));
-        if (target <= current) target = current + std::max(1, current);
-        betAmount = target - info.committedThisStreet;
-        if (info.maxRaise > 0
-            && betAmount >= static_cast<int>(info.maxRaise * 0.6)) {
-            betAmount = info.maxRaise; // 避免留下尴尬筹码，直接全下
-        }
-    };
 
     if (toCall > 0) {
-        // 1) 价值加注
-        if (equity >= valueThreshold + 0.07 && canRaise) {
-            setRaiseFromCurrent(ip ? 2.5 : 3.0);
+        // 面对 >=3 次加注：仅超强价值牌继续加注，否则跟注/弃牌。
+        if (info.raiseCount >= 3) {
+            if (allowRaise && equity >= kSuperStrongEquity) {
+                betAmount = potRaiseAmount(kValueRaiseRiverFrac);
+                return RAISE;
+            }
+            return (realized >= potOdds + callMargin) ? CALL : FOLD;
+        }
+        // 1) 价值加注：底池比例尺度；面对再加注时阈值提高。
+        const double raiseMargin = facingRaise ? 0.10 : 0.07;
+        if (equity >= valueThreshold + raiseMargin && allowRaise) {
+            double frac = street == 3
+                ? kValueRaiseRiverFrac
+                : (ip ? kValueRaiseFlopTurnIp : kValueRaiseFlopTurnOop);
+            if (opponents >= 2) frac = std::max(frac, kMultiwayRaiseFrac);
+            betAmount = potRaiseAmount(frac);
             return RAISE;
         }
-        // 2) 单挑强听牌半诈唬加注
+        // 2) 单挑强听牌半诈唬加注；面对再加注时频率降为 IP 5% / OOP 0，
+        //    避免反加诈唬战。
         if (opponents == 1 && features.strongDraw && equity >= 0.25
-            && canRaise && roll(ip ? 0.25 : 0.10)) {
-            setRaiseFromCurrent(ip ? 2.5 : 3.0);
-            return RAISE;
+            && allowRaise) {
+            const double semiProb = facingRaise
+                ? (ip ? 0.05 : 0.0) : (ip ? 0.25 : 0.10);
+            if (roll(semiProb)) {
+                betAmount = potRaiseAmount(kSemiBluffRaiseFrac);
+                return RAISE;
+            }
         }
         // 3) 跟注 / 弃牌
         if (realized >= potOdds + callMargin) return CALL;
         return FOLD;
     }
 
-    // 无人下注：价值下注
-    if (equity >= valueThreshold) {
+    // 无人下注：价值下注（原始胜率判定，不用实现率）。
+    if (equity >= valueThreshold && allowRaise) {
         double fraction = 0.6;
         if (street == 1) {
             if (opponents >= 2) fraction = 2.0 / 3.0;
@@ -565,21 +620,21 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
                 fraction = 0.5;
             }
         }
-        const int bet = makeBet(fraction);
+        const int bet = potSizedAmount(fraction);
         setBet(info.currentBet + bet);
         return RAISE;
     }
 
     // 强听牌半诈唬下注（单挑）
     if (street < 3 && features.strongDraw && opponents == 1
-        && equity >= 0.25 && roll(ip ? 0.55 : 0.35)) {
-        const int bet = makeBet(0.6);
+        && equity >= 0.25 && allowRaise && roll(ip ? 0.55 : 0.35)) {
+        const int bet = potSizedAmount(0.6);
         setBet(info.currentBet + bet);
         return RAISE;
     }
 
     // 翻牌持续下注：空气/中等牌按牌面纹理的小频率下注。
-    if (street == 1 && info.isPreflopAggressor) {
+    if (street == 1 && info.isPreflopAggressor && allowRaise) {
         double probability = 0.0;
         double fraction = 1.0 / 3.0;
         if (opponents >= 2) {
@@ -600,20 +655,24 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
             probability = equity >= 0.45 ? (ip ? 0.20 : 0.10) : 0.0;
         }
         if (probability > 0.0 && roll(probability)) {
-            const int bet = makeBet(fraction);
+            const int bet = potSizedAmount(fraction);
             setBet(info.currentBet + bet);
             return RAISE;
         }
     }
 
-    // 河牌诈唬：bluffShare ≈ 0.8 * B / (P + 2B)；选 1/2 底池，
-    // 约 20% 频率；OOP 减半。仅单挑、低摊牌价值牌。
+    // 河牌诈唬：频率由理论比例 f/(1+2f) 导出（riverBluffProbability），
+    // 选 1/2 底池尺度；仅单挑、低摊牌价值牌（共享 madeRank 判定）。
     if (street == 3 && opponents == 1 && equity < 0.35
-        && info.handType.rank <= ONE_PAIR) {
-        const double bluffShare = 0.8 * 0.5 / (1.0 + 1.0);
-        const double probability = ip ? bluffShare : bluffShare * 0.5;
+        && features.madeRank <= static_cast<int>(ONE_PAIR) && allowRaise) {
+        constexpr double kRiverBluffBetFrac = 0.5;
+        const bool holdsAce = info.handCards.size() >= 2
+            && (static_cast<int>(info.handCards[0].getNum()) == kAceRankValue
+                || static_cast<int>(info.handCards[1].getNum()) == kAceRankValue);
+        const double probability =
+            riverBluffProbability(kRiverBluffBetFrac, ip, holdsAce);
         if (roll(probability)) {
-            const int bet = makeBet(0.5);
+            const int bet = potSizedAmount(kRiverBluffBetFrac);
             setBet(info.currentBet + bet);
             return RAISE;
         }

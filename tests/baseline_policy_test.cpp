@@ -259,6 +259,111 @@ int main() {
         assert(action == RAISE);
         assert(amount > 0);
     }
+    {
+        // 面对全下：即使胜率很高且仍有加注空间，也只允许 CALL/FOLD，绝不 RAISE。
+        auto info = baseInfo();
+        info.stateCode = 2;
+        info.pot = 100;
+        info.chipsToCall = 80;
+        info.currentBet = 80;
+        info.minRaise = 80;
+        info.maxRaise = 120; // 仍有加注空间：若策略层误加注 legalize 不会拦截
+        info.effectiveStack = 120;
+        info.facingAllIn = true;
+        info.legalActions = {FOLD, CALL, RAISE};
+        info.handCards = {card(CARDNUM::ACE, SUIT::SPA),
+                          card(CARDNUM::KING, SUIT::HEA)};
+        info.winRate = 95.0;
+        assert(act(bot, info).first != RAISE);
+    }
+    {
+        // 面对再加注（raiseCount>=2）：同手牌比 raiseCount==1 更少加注。
+        auto info = baseInfo();
+        info.stateCode = 1;
+        info.inPosition = true;
+        info.nonFoldedPlayers = 2;
+        info.pot = 20;
+        info.chipsToCall = 10;
+        info.currentBet = 10;
+        info.minRaise = 10;
+        info.maxRaise = 194;
+        info.effectiveStack = 194;
+        info.legalActions = {FOLD, CALL, RAISE};
+        info.handCards = {card(CARDNUM::KING, SUIT::SPA),
+                          card(CARDNUM::QUEEN, SUIT::HEA)};
+        // flop 单挑阈值 0.60：首注 margin 0.07 → 0.67 <= 0.68 加注；
+        // 再加注 margin 0.10 → 0.70 > 0.68 不加注，转跟注。
+        info.winRate = 68.0;
+
+        info.raiseCount = 1;
+        assert(act(bot, info).first == RAISE);
+
+        info.raiseCount = 2;
+        // realized = 0.68*0.88 = 0.598 >= potOdds 0.333 + margin 0.03 → CALL
+        assert(act(bot, info).first == CALL);
+    }
+    {
+        // 加注额度约为底池比例：toCall + fraction*(pot+toCall)；小筹码转全下。
+        auto info = baseInfo();
+        info.stateCode = 1;
+        info.inPosition = true;
+        info.nonFoldedPlayers = 2;
+        info.pot = 20;
+        info.chipsToCall = 10;
+        info.currentBet = 10;
+        info.minRaise = 10;
+        info.maxRaise = 194;
+        info.effectiveStack = 194;
+        info.legalActions = {FOLD, CALL, RAISE};
+        info.handCards = {card(CARDNUM::ACE, SUIT::SPA),
+                          card(CARDNUM::ACE, SUIT::HEA)};
+        info.winRate = 90.0;
+        const auto [action, amount] = act(bot, info);
+        assert(action == RAISE);
+        // flop IP 价值加注 fraction=0.65：10 + round(0.65*30) = 30（±1 容差）
+        assert(amount >= 29 && amount <= 31);
+
+        // 短筹码：加注投入达剩余筹码 55% → 直接全下。
+        info.maxRaise = 40;
+        info.effectiveStack = 40;
+        const auto [action2, amount2] = act(bot, info);
+        assert(action2 == RAISE);
+        assert(amount2 == 40);
+    }
+    {
+        // 翻牌无下注、翻前攻击者干面 C-bet：触发时尺度为 1/3 底池。
+        auto info = baseInfo();
+        info.stateCode = 1;
+        info.inPosition = true;
+        info.nonFoldedPlayers = 2;
+        info.isPreflopAggressor = true;
+        info.pot = 30;
+        info.chipsToCall = 0;
+        info.currentBet = 0;
+        info.committedThisStreet = 0;
+        info.minRaise = 2;
+        info.maxRaise = 194;
+        info.legalActions = {CALL, RAISE};
+        info.handCards = {card(CARDNUM::NUM_7, SUIT::SPA),
+                          card(CARDNUM::NUM_6, SUIT::SPA)};
+        info.winRate = 40.0; // < 0.60 不走价值下注；干面 IP C-bet 概率 0.45
+        // 干面：K-7-2 彩虹（无连张、无两同花）
+        info.publicCards = {card(CARDNUM::KING, SUIT::HEA),
+                            card(CARDNUM::NUM_7, SUIT::DIA),
+                            card(CARDNUM::NUM_2, SUIT::CLU)};
+        bool raised = false;
+        for (int i = 0; i < 60 && !raised; ++i) {
+            const auto [action, amount] = act(bot, info);
+            if (action == RAISE) {
+                raised = true;
+                // dry 单挑 fraction=1/3：round(30/3)=10（±1 容差）
+                assert(amount >= 9 && amount <= 11);
+            } else {
+                assert(action == CALL); // 过牌
+            }
+        }
+        assert(raised); // 0.45 频率下 60 次不触发的概率可忽略
+    }
 
     // ---- 范围加权胜率入口 ----
     {
