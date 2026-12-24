@@ -105,6 +105,7 @@ void RangeModel::applyPostflop(const PostflopActionView& view,
     if (boardCount < 3) return; // 无牌面无法分类
 
     const std::size_t seat = static_cast<std::size_t>(view.seat);
+    combosBuilt_[seat] = false; // 权重变化后使已构建的组合缓存失效
     if (comboWeight_[seat].empty()) {
         comboWeight_[seat].assign(comboTable().size(), 1.0f);
     }

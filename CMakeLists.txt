@@ -433,6 +433,16 @@ if(BUILD_TESTING)
     target_compile_options(baseline_policy_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME baseline_policy COMMAND baseline_policy_test)
 
+    add_executable(postflop_features_test tests/postflop_features_test.cpp)
+    target_link_libraries(postflop_features_test PRIVATE holdem_core)
+    target_compile_options(postflop_features_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME postflop_features COMMAND postflop_features_test)
+
+    add_executable(range_model_test tests/range_model_test.cpp)
+    target_link_libraries(range_model_test PRIVATE holdem_core)
+    target_compile_options(range_model_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME range_model COMMAND range_model_test)
+
     add_executable(server_limits_test tests/server_limits_test.cpp)
     target_link_libraries(server_limits_test PRIVATE holdem_server_lib)
     target_compile_options(server_limits_test PRIVATE ${HOLDEM_CXX_FLAGS})
@@ -540,6 +550,8 @@ if(BUILD_TESTING)
         server_limits_test
         bot_overflow_test
         baseline_policy_test
+        postflop_features_test
+        range_model_test
         table_flow_test
         lobby_test
         server_integration_test
