@@ -1,5 +1,5 @@
-#include "app_internal.h"
-#include "app_settings.h"
+#include "gui/app_internal.h"
+#include "gui/app_settings.h"
 #include "cliText.h"
 #include "guiPresentation.h"
 #include "position.h"

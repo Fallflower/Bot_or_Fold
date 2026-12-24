@@ -1,4 +1,4 @@
-#include "app_internal.h"
+#include "gui/app_internal.h"
 #include "eui_neo.h"
 #include "core/render/text.h"
 #include "guiPresentation.h"

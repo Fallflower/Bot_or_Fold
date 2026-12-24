@@ -1,4 +1,4 @@
-#include "app_internal.h"
+#include "gui/app_internal.h"
 #include "core/dsl_runtime.h"
 #include "components/components.h"
 #include "core/render/text.h"
