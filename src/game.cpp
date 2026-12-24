@@ -52,6 +52,15 @@ std::uint64_t randomSeed() {
     return (static_cast<std::uint64_t>(device()) << 32) ^ device();
 }
 
+// splitmix64：由模拟下标派生独立随机流，使 calcRangeEquity 的结果与线程数
+// 无关（Phase 5.2 确定性）。
+std::uint64_t splitmix64(std::uint64_t x) {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
+}
+
 } // namespace
 
 template<typename NumT>
@@ -461,16 +470,16 @@ double Game<NumT>::calcRangeEquity(const int& pi, const int& simulations) const 
         if (numThreads <= 0) numThreads = 1;
         const int perThread = simulations / numThreads;
 
-        std::vector<std::uint64_t> threadSeeds(
-            static_cast<std::size_t>(numThreads));
-        for (std::uint64_t& seed : threadSeeds) seed = rng_();
+        // 确定性：baseSeed 仅从 rng_ 抽取一次，每个模拟按下标派生独立随机流
+        // （splitmix64），结果不随线程数变化。
+        const std::uint64_t baseSeed = rng_();
 
-        std::vector<double> localWin(static_cast<std::size_t>(numThreads), 0.0);
+        // 按模拟下标记录胜率：固定求和顺序，结果与线程划分完全无关。
+        std::vector<double> simWin(static_cast<std::size_t>(simulations), 0.0);
         std::vector<std::thread> threads;
         for (int t = 0; t < numThreads; ++t) {
             threads.emplace_back([&, t]() {
-                std::mt19937 rng(
-                    static_cast<std::mt19937::result_type>(threadSeeds[t]));
+                std::mt19937_64 rng(baseSeed); // 下方按模拟重播种
                 const int start = t * perThread;
                 const int end = (t == numThreads - 1)
                     ? simulations : start + perThread;
@@ -497,6 +506,9 @@ double Game<NumT>::calcRangeEquity(const int& pi, const int& simulations) const 
                 };
 
                 for (int sim = start; sim < end; ++sim) {
+                    // 每个模拟的随机流仅由 (baseSeed, sim) 决定，与线程划分无关。
+                    rng.seed(splitmix64(
+                        baseSeed ^ static_cast<std::uint64_t>(sim)));
                     bool sampled = false;
                     for (int attempt = 0; attempt < 48 && !sampled; ++attempt) {
                         used = baseUsed;
@@ -614,7 +626,7 @@ double Game<NumT>::calcRangeEquity(const int& pi, const int& simulations) const 
                         ? 0.0 : 1.0 / static_cast<double>(winners.size());
                     for (int winner : winners) {
                         if (winner == pi) {
-                            localWin[static_cast<std::size_t>(t)] += share;
+                            simWin[static_cast<std::size_t>(sim)] += share;
                         }
                     }
                 }
@@ -622,7 +634,7 @@ double Game<NumT>::calcRangeEquity(const int& pi, const int& simulations) const 
         }
         for (auto& thread : threads) thread.join();
         double win = 0.0;
-        for (double value : localWin) win += value;
+        for (double value : simWin) win += value;
         return win * 100.0 / static_cast<double>(simulations);
     }
 }
