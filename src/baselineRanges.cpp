@@ -419,6 +419,101 @@ const char* const kCallFourBet[3][2] = {
 const char* const kLimp =
     "22-77, A2s, A3s, A4s, A5s, A6s, A7s, A8s, A9s, K9s, KTs, Q9s, QTs, J9s, JTs, T9s, 98s, 87s, 76s, 65s, 54s, ATo, KTo, QTo, JTo";
 
+// ============================================================================
+// 15-40BB 短码表（depthBucket == 1）。比 100BB 收紧边缘投机牌；3bet/4bet 以
+// 价值为主，几乎不含纯诈唬（短码诈唬加注套池后难以再弃牌，泄漏大）。
+// 数值为基线近似，后续可由自对弈校准。
+// ============================================================================
+
+// ---- 40BB 开局加注（RFI）----
+const char* const kOpen40[5] = {
+    "66+, A9s+, A5s, A4s, KTs+, QTs+, JTs, ATo+, KJo+",                    // EP
+    "55+, A8s+, A5s, A4s, K9s+, Q9s+, J9s+, T9s, 98s, ATo+, KJo+, QJo",    // MP
+    "22+, A2s+, A7o+, K8s+, KTo+, Q8s+, QTo+, J8s+, JTo, T8s+, 98s, 87s, 76s", // CO
+    "22+, A2s+, A2o+, K5s+, K9o+, Q7s+, Q9o+, J7s+, J9o+, T7s+, T8o+, 98s, 97s, 87s, 86s, 76s, 75s, 65s, 64s, 54s", // BTN
+    "22+, A2s+, A2o+, K7s+, KTo+, Q8s+, QTo+, J8s+, J9o+, T8s+, T9o, 98s, 87s, 76s, 65s", // SB
+};
+
+// ---- 40BB 3bet ----
+// 价值：vs EP/MP = KK+, AKs；vs CO/BTN/SB = QQ+, AQs+, AKo
+// 诈唬（纯）：A5s, A4s（比 100BB 少，短码诈唬加注套池风险高）
+const char* const kThreeBetValue40[2] = {
+    "KK+, AKs",
+    "QQ+, AQs+, AKo",
+};
+const char* const kThreeBetBluff40[2] = {
+    "A5s, A4s",
+    "A5s, A4s",
+};
+// 50% 混合的 3bet 边界牌（40BB 比 100BB 更窄）
+const char* const kThreeBetMixed40[2] = {
+    "QJs",
+    "JTs, QJs",
+};
+
+// ---- 40BB 面对开局加注的跟注范围（非盲注位）----
+// 分类：0 = IP vs 早位，1 = IP vs 晚位，2 = OOP vs 早位，3 = OOP vs 晚位
+const char* const kCallOpen40[4] = {
+    "22-TT, AQs, AJs, ATs, KQs, KJs, QJs, JTs, T9s",                          // IP vs 早
+    "22-TT, AQs, AJs, ATs, A9s, KQs, KJs, KTs, QJs, QTs, JTs, T9s, 98s, 87s, AJo", // IP vs 晚
+    "22-99, AQs, AJs, KQs, KJs, QJs, JTs, T9s",                               // OOP vs 早
+    "22-99, AQs, AJs, ATs, KQs, KJs, KTs, QJs, QTs, JTs, T9s, 98s, 87s, AJo", // OOP vs 晚
+};
+// SB 冷跟注（40BB）
+const char* const kCallOpenSB40 =
+    "22-88, AQs, AJs, ATs, KQs, KJs, QJs, JTs, T9s, 98s";
+// 大盲防守（40BB，因底池赔率更宽）
+const char* const kCallOpenBB40 =
+    "22-99, AQs, AJs, ATs, A9s, A8s, KQs, KJs, KTs, QJs, QTs, JTs, T9s, 98s, 87s, 76s, 65s, AJo, KQo";
+
+// ---- 40BB 面对 3bet 的 4bet / 跟注 ----
+// 4bet：价值为主，无纯诈唬（短码 4bet 诈唬套池后难弃）
+const char* const kFourBet40 = "QQ+, AKs, AKo";
+const char* const kCallThreeBet40[2] = {
+    "JJ-99, AQs, KQs",                       // OOP
+    "JJ-99, AQs, AJs, KQs, QJs, JTs",        // IP
+};
+const char* const kCallFourBet40[2] = {
+    "JJ, AQs",
+    "JJ, TT, AQs, AJs, KQs",
+};
+
+// 大盲隔离 limper（40BB）
+const char* const kBBIso40 =
+    "77+, ATs+, AJo+, KQs, KJs, QJs, JTs, T9s";
+
+// ============================================================================
+// 全下（shove）范围：供 RangeModel 在识别到 all-in 行动时使用，以及短码
+// push/fold 策略。<=15BB 的 open shove 即 push/fold（kShortOpen）。
+// ============================================================================
+
+// 40BB open shove：比正常 open 略宽，接近 push/fold 但保留一些价值牌
+const char* const kOpenShove40[5] = {
+    "22+, A9s+, A5s, A4s, KTs+, QTs+, JTs, ATo+, KJo+",
+    "22+, A8s+, A5s, A4s, K9s+, Q9s+, J9s+, T9s, 98s, ATo+, KJo+, QJo",
+    "22+, A2s+, A7o+, K8s+, KTo+, Q8s+, QTo+, J8s+, JTo, T8s+, 98s, 87s, 76s",
+    "22+, A2s+, A2o+, K5s+, K9o+, Q7s+, Q9o+, J7s+, J9o+, T7s+, T8o+, 98s, 97s, 87s, 86s, 76s, 75s, 65s, 64s, 54s",
+    "22+, A2s+, A2o+, K7s+, KTo+, Q8s+, QTo+, J8s+, J9o+, T8s+, T9o, 98s, 87s, 76s, 65s",
+};
+// 40BB 3bet shove：比 open shove 稍紧
+const char* const kThreeBetShove40[2] = {
+    "22+, A9s+, A5s, A4s, KTs+, QTs+, JTs, ATo+",
+    "22+, A5s+, A2o+, KTs+, QTs+, JTs, T9s",
+};
+// 深码（>=40BB）open shove：紧价值范围（深码全下罕见且极化）
+const char* const kOpenShoveDeep = "TT+, AQs+, AKo";
+// 深码 3bet shove
+const char* const kThreeBetShoveDeep = "JJ+, AQs+, AKo";
+
+// 跟全下范围：
+// <=15BB：非常宽（接近 push/fold call，拿到任何对子/A/x 都跟）
+const char* const kCallShoveShort =
+    "22+, A2s+, A5o+, K5s+, K9o+, Q7s+, Q9o+, J7s+, T7s+, 97s+, 86s+, 75s+, 65s";
+// 40BB：中等
+const char* const kCallShove40 = "55+, A6s+, A9o+, KTs+, KJo+, QTs+, JTs, T9s";
+// >=100BB：紧
+const char* const kCallShoveDeep = "QQ+, AKs, AKo";
+
 } // namespace
 
 int handIndex(int rankA, int rankB, bool suited) {
@@ -453,6 +548,7 @@ HandMask allHands() {
 }
 
 HandMask bbIsoRange(int depthBucket) {
+    if (depthBucket == 1) return cached(kBBIso40);
     return cached(kBBIso[deepLevel(depthBucket)]);
 }
 
@@ -461,6 +557,9 @@ HandMask openRange(int depthBucket, int playersBehind) {
         return cached(kShortOpen[positionBucket(playersBehind)]);
     }
     if (playersBehind <= 0) return bbIsoRange(depthBucket);
+    if (depthBucket == 1) {
+        return cached(kOpen40[positionBucket(playersBehind)]);
+    }
     const int level = deepLevel(depthBucket);
     return cached(kOpen[level][positionBucket(playersBehind)]);
 }
@@ -474,19 +573,32 @@ HandMask overlimpRange(int depthBucket) {
 }
 
 HandMask threeBetRange(int depthBucket, int raiserBehind) {
-    const int level = deepLevel(depthBucket);
     const int early = raiserIsEarly(raiserBehind) ? 0 : 1;
+    if (depthBucket == 1) {
+        return cached(kThreeBetValue40[early]) | cached(kThreeBetBluff40[early]);
+    }
+    const int level = deepLevel(depthBucket);
     return cached(kThreeBetValue[early]) | cached(kThreeBetBluff[level][early]);
 }
 
 HandMask threeBetMixedRange(int depthBucket, int raiserBehind) {
-    const int level = deepLevel(depthBucket);
     const int early = raiserIsEarly(raiserBehind) ? 0 : 1;
+    if (depthBucket == 1) {
+        return cached(kThreeBetMixed40[early]);
+    }
+    const int level = deepLevel(depthBucket);
     return cached(kThreeBetMixed[level][early]);
 }
 
 HandMask callOpenRange(int depthBucket, int heroBehind, int raiserBehind,
                        bool inPosition) {
+    if (depthBucket == 1) {
+        if (heroBehind <= 0) return cached(kCallOpenBB40);
+        if (heroBehind == 1) return cached(kCallOpenSB40);
+        const int cat = (inPosition ? 0 : 2)
+            + (raiserIsEarly(raiserBehind) ? 0 : 1);
+        return cached(kCallOpen40[cat]);
+    }
     const int level = deepLevel(depthBucket);
     if (heroBehind <= 0) return cached(kCallOpenBB[level]);
     if (heroBehind == 1) return cached(kCallOpenSB[level]);
@@ -496,10 +608,12 @@ HandMask callOpenRange(int depthBucket, int heroBehind, int raiserBehind,
 }
 
 HandMask fourBetRange(int depthBucket) {
+    if (depthBucket == 1) return cached(kFourBet40);
     return cached(kFourBet[deepLevel(depthBucket)]);
 }
 
 HandMask callThreeBetRange(int depthBucket, bool inPosition) {
+    if (depthBucket == 1) return cached(kCallThreeBet40[inPosition ? 1 : 0]);
     return cached(kCallThreeBet[deepLevel(depthBucket)][inPosition ? 1 : 0]);
 }
 
@@ -509,12 +623,36 @@ HandMask fourBetShoveRange(int depthBucket) {
 }
 
 HandMask callFourBetRange(int depthBucket, bool inPosition) {
+    if (depthBucket == 1) return cached(kCallFourBet40[inPosition ? 1 : 0]);
     return cached(kCallFourBet[deepLevel(depthBucket)][inPosition ? 1 : 0]);
 }
 
 HandMask callShoveRange(int depthBucket) {
-    if (depthBucket <= 1) return cached("JJ+, AQs+, AKo");
-    return cached("QQ+, AKs, AKo");
+    if (depthBucket <= 0) return cached(kCallShoveShort);
+    if (depthBucket == 1) return cached(kCallShove40);
+    return cached(kCallShoveDeep);
+}
+
+HandMask openShoveRange(int depthBucket, int playersBehind) {
+    if (depthBucket <= 0) {
+        return cached(kShortOpen[positionBucket(playersBehind)]);
+    }
+    if (depthBucket == 1) {
+        return cached(kOpenShove40[positionBucket(playersBehind)]);
+    }
+    return cached(kOpenShoveDeep);
+}
+
+HandMask threeBetShoveRange(int depthBucket, int raiserBehind) {
+    const int early = raiserIsEarly(raiserBehind) ? 0 : 1;
+    if (depthBucket <= 0) {
+        // <=15BB：3bet 全下与 push/fold 范围接近，按开牌位置取宽范围。
+        return cached(kShortOpen[positionBucket(raiserBehind)]);
+    }
+    if (depthBucket == 1) {
+        return cached(kThreeBetShove40[early]);
+    }
+    return cached(kThreeBetShoveDeep);
 }
 
 HandMask limpRange(int depthBucket) {

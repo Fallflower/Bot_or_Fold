@@ -3,6 +3,7 @@
 #include "baselineRanges.h"
 #include "cliText.h"
 #include "pot_calculator.h"
+#include "rangeModel.h"
 #include "tableText.h"
 #include <algorithm>
 #include <array>
@@ -15,6 +16,7 @@
 const std::string stateStr[] = {"preflop", "flop", "turn", "river", "end"};
 
 namespace preflop = holdem::preflop;
+namespace hrange = holdem::range;
 
 namespace {
 
@@ -336,82 +338,120 @@ double Game<NumT>::calcRangeEquity(const int& pi, const int& simulations) const 
             : static_cast<double>(minTotal) / rules_.bigBlind;
         const int depth = preflop::depthBucketFromEffectiveBB(effBB);
 
-        // 从左到右重放翻前行动，更新每个行动者的起手范围。
-        std::vector<preflop::HandMask> masks(
-            static_cast<std::size_t>(playerNum), preflop::allHands());
-        int raises = 0;
-        int lastRaiser = -1;
-        for (const actInfo& action : handActions_) {
-            if (action.stateCode != 0) continue;
-            if (action.id < 0 || action.id >= playerNum) continue;
-            if (action.act == FOLD) continue;
-            const int behind = preflopSeatBehind(action.id);
-            if (action.act == RAISE) {
-                if (raises == 0) {
-                    masks[static_cast<std::size_t>(action.id)] =
-                        behind <= 0 ? preflop::bbIsoRange(depth)
-                                    : preflop::openRange(depth, behind);
-                } else if (raises == 1) {
-                    const int rb = lastRaiser >= 0
-                        ? preflopSeatBehind(lastRaiser) : 4;
-                    masks[static_cast<std::size_t>(action.id)] =
-                        preflop::threeBetRange(depth, rb)
-                        | preflop::threeBetMixedRange(depth, rb);
-                } else if (raises == 2) {
-                    masks[static_cast<std::size_t>(action.id)] =
-                        preflop::fourBetRange(depth);
-                } else {
-                    masks[static_cast<std::size_t>(action.id)] =
-                        preflop::fourBetShoveRange(depth);
+        // 重放 handActions_ 构建范围模型：翻前映射为加权范围（识别全下），
+        // 翻后按牌力/听牌加权收窄。
+        hrange::RangeModel model(playerNum, depth);
+        {
+            std::vector<int> handStartStack(
+                static_cast<std::size_t>(playerNum));
+            for (int i = 0; i < playerNum; ++i) {
+                handStartStack[static_cast<std::size_t>(i)] =
+                    players[i]->getChips() + getPlayerCommited(i);
+            }
+            std::vector<int> paid(static_cast<std::size_t>(playerNum), 0);
+            int runningPot = 0;
+            const int sbSeat = pos.find(" S B ");
+            const int bbSeat = pos.find(" B B ");
+            if (sbSeat >= 0 && sbSeat < playerNum) {
+                paid[static_cast<std::size_t>(sbSeat)] = std::min(
+                    handStartStack[static_cast<std::size_t>(sbSeat)],
+                    rules_.smallBlind);
+                runningPot += paid[static_cast<std::size_t>(sbSeat)];
+            }
+            if (bbSeat >= 0 && bbSeat < playerNum) {
+                paid[static_cast<std::size_t>(bbSeat)] = std::min(
+                    handStartStack[static_cast<std::size_t>(bbSeat)],
+                    rules_.bigBlind);
+                runningPot += paid[static_cast<std::size_t>(bbSeat)];
+            }
+
+            int raises = 0;
+            int lastRaiser = -1;
+            for (const actInfo& action : handActions_) {
+                if (action.id < 0 || action.id >= playerNum) continue;
+                const std::size_t seat = static_cast<std::size_t>(action.id);
+                if (action.act != FOLD) {
+                    paid[seat] += action.betAmount;
+                    runningPot += action.betAmount;
                 }
-                ++raises;
-                lastRaiser = action.id;
-            } else if (action.act == CALL) {
-                if (action.betAmount == 0) continue; // 大盲过牌不收缩范围
-                const bool ip = lastRaiser >= 0
-                    && seatInPositionVs(action.id, lastRaiser);
-                if (raises == 0) {
-                    masks[static_cast<std::size_t>(action.id)] =
-                        preflop::limpRange(depth);
-                } else if (raises == 1) {
-                    const int rb = lastRaiser >= 0
-                        ? preflopSeatBehind(lastRaiser) : 4;
-                    masks[static_cast<std::size_t>(action.id)] =
-                        preflop::callOpenRange(depth, behind, rb, ip);
-                } else if (raises == 2) {
-                    masks[static_cast<std::size_t>(action.id)] =
-                        preflop::callThreeBetRange(depth, ip);
-                } else {
-                    masks[static_cast<std::size_t>(action.id)] =
-                        preflop::callFourBetRange(depth, ip);
+                const bool allIn = handStartStack[seat] > 0
+                    && paid[seat] >= handStartStack[seat];
+
+                if (action.stateCode == 0) {
+                    if (action.act == FOLD) continue;
+                    hrange::PreflopActionView view;
+                    view.seat = action.id;
+                    view.act = action.act;
+                    view.betAmount = action.betAmount;
+                    view.allIn = allIn;
+                    view.raisesBefore = raises;
+                    view.behind = preflopSeatBehind(action.id);
+                    view.raiserBehind = lastRaiser >= 0
+                        ? preflopSeatBehind(lastRaiser) : -1;
+                    view.inPositionVsRaiser = lastRaiser >= 0
+                        && seatInPositionVs(action.id, lastRaiser);
+                    model.applyPreflop(view);
+                    if (action.act == RAISE) {
+                        ++raises;
+                        lastRaiser = action.id;
+                    }
+                } else if (action.stateCode >= 1 && action.act != FOLD) {
+                    // 行动时刻的牌面：前 (street+2) 张公共牌。
+                    const int street = action.stateCode;
+                    int boardCount = street + 2;
+                    if (boardCount > static_cast<int>(knownPub.size())) {
+                        boardCount = static_cast<int>(knownPub.size());
+                    }
+                    std::array<int, 5> boardRanks{};
+                    std::array<int, 5> boardSuits{};
+                    int boardHighRank = -1;
+                    for (int i = 0; i < boardCount; ++i) {
+                        const std::size_t ci =
+                            static_cast<std::size_t>(i);
+                        boardRanks[static_cast<std::size_t>(i)] =
+                            static_cast<int>(knownPub[ci].getNum());
+                        boardSuits[static_cast<std::size_t>(i)] =
+                            static_cast<int>(knownPub[ci].getSuit());
+                        boardHighRank = std::max(
+                            boardHighRank,
+                            boardRanks[static_cast<std::size_t>(i)]);
+                    }
+                    const int potBefore = runningPot - action.betAmount;
+                    hrange::PostflopActionView view;
+                    view.seat = action.id;
+                    view.street = street;
+                    view.act = action.act;
+                    view.betAmount = action.betAmount;
+                    view.allIn = allIn;
+                    view.raiseCountBefore = 0;
+                    view.betFraction = (potBefore + action.betAmount) > 0
+                        ? static_cast<double>(action.betAmount)
+                            / static_cast<double>(potBefore + action.betAmount)
+                        : 0.0;
+                    model.applyPostflop(view, boardRanks.data(),
+                                        boardSuits.data(), boardCount,
+                                        boardHighRank);
                 }
             }
         }
 
+        // 收集未弃牌对手及其加权组合（前缀和用于加权采样）。
         std::vector<int> activeOpps;
-        std::vector<std::vector<std::pair<int, int>>> combos;
+        std::vector<const hrange::WeightedCombos*> oppCombos;
+        std::vector<std::vector<float>> oppPrefix;
         activeOpps.reserve(static_cast<std::size_t>(playerNum));
-        combos.reserve(static_cast<std::size_t>(playerNum));
         for (int seat = 0; seat < playerNum; ++seat) {
             if (seat == pi || ftag[seat]) continue;
             activeOpps.push_back(seat);
-            std::vector<std::pair<int, int>> list;
-            list.reserve(1326);
-            for (int a = 0; a < 52; ++a) {
-                const int rankA = a / 4;
-                const int suitA = a % 4;
-                for (int b = a + 1; b < 52; ++b) {
-                    const int rankB = b / 4;
-                    const int suitB = b % 4;
-                    const int idx = preflop::handIndex(
-                        rankA, rankB, suitA == suitB);
-                    if (masks[static_cast<std::size_t>(seat)].test(
-                            static_cast<std::size_t>(idx))) {
-                        list.emplace_back(a, b);
-                    }
-                }
+            const auto& wc = model.combosFor(seat);
+            oppCombos.push_back(&wc);
+            std::vector<float> prefix;
+            prefix.reserve(wc.combos.size() + 1);
+            prefix.push_back(0.0f);
+            for (float w : wc.weights) {
+                prefix.push_back(prefix.back() + w);
             }
-            combos.push_back(std::move(list));
+            oppPrefix.push_back(std::move(prefix));
         }
         if (activeOpps.empty()) return 100.0;
 
@@ -439,29 +479,46 @@ double Game<NumT>::calcRangeEquity(const int& pi, const int& simulations) const 
                 std::array<int, 52> remaining{};
                 std::array<std::pair<int, int>, 32> picked{};
 
+                // 加权采样：按权重在 prefix 和上前缀二分抽取组合下标。
+                auto sampleIndex = [&](const std::vector<float>& prefix) {
+                    const float total = prefix.back();
+                    if (total <= 0.0f || prefix.size() < 2) {
+                        return static_cast<std::size_t>(0);
+                    }
+                    std::uniform_real_distribution<float> dist(0.0f, total);
+                    const float r = dist(rng);
+                    auto it = std::upper_bound(prefix.begin(), prefix.end(), r);
+                    std::size_t idx =
+                        static_cast<std::size_t>(it - prefix.begin()) - 1;
+                    if (idx + 1 >= prefix.size()) {
+                        idx = prefix.size() - 2;
+                    }
+                    return idx;
+                };
+
                 for (int sim = start; sim < end; ++sim) {
                     bool sampled = false;
                     for (int attempt = 0; attempt < 48 && !sampled; ++attempt) {
                         used = baseUsed;
                         bool conflict = false;
                         for (int k = 0; k < oppCount; ++k) {
-                            const auto& list =
-                                combos[static_cast<std::size_t>(k)];
-                            if (list.empty()) {
+                            const auto& wc =
+                                *oppCombos[static_cast<std::size_t>(k)];
+                            if (wc.combos.empty()) {
                                 conflict = true;
                                 break;
                             }
-                            std::uniform_int_distribution<std::size_t> dist(
-                                0, list.size() - 1);
-                            const auto pick = list[dist(rng)];
-                            if (used[static_cast<std::size_t>(pick.first)]
-                                || used[static_cast<std::size_t>(pick.second)]) {
+                            const std::size_t idx = sampleIndex(
+                                oppPrefix[static_cast<std::size_t>(k)]);
+                            const auto pick = wc.combos[idx];
+                            if (used[static_cast<std::size_t>(pick.a)]
+                                || used[static_cast<std::size_t>(pick.b)]) {
                                 conflict = true;
                                 break;
                             }
-                            used[static_cast<std::size_t>(pick.first)] = true;
-                            used[static_cast<std::size_t>(pick.second)] = true;
-                            picked[static_cast<std::size_t>(k)] = pick;
+                            used[static_cast<std::size_t>(pick.a)] = true;
+                            used[static_cast<std::size_t>(pick.b)] = true;
+                            picked[static_cast<std::size_t>(k)] = {pick.a, pick.b};
                         }
                         if (!conflict) sampled = true;
                     }
@@ -469,21 +526,21 @@ double Game<NumT>::calcRangeEquity(const int& pi, const int& simulations) const 
                         // 极窄范围互相阻塞时，按顺序取第一个合法组合兜底。
                         used = baseUsed;
                         for (int k = 0; k < oppCount; ++k) {
-                            const auto& list =
-                                combos[static_cast<std::size_t>(k)];
+                            const auto& wc =
+                                *oppCombos[static_cast<std::size_t>(k)];
                             bool found = false;
-                            if (!list.empty()) {
+                            if (!wc.combos.empty()) {
                                 std::uniform_int_distribution<std::size_t> dist(
-                                    0, list.size() - 1);
+                                    0, wc.combos.size() - 1);
                                 const std::size_t offset = dist(rng);
-                                for (std::size_t n = 0; n < list.size(); ++n) {
+                                for (std::size_t n = 0; n < wc.combos.size(); ++n) {
                                     const auto& pick =
-                                        list[(offset + n) % list.size()];
-                                    if (!used[static_cast<std::size_t>(pick.first)]
-                                        && !used[static_cast<std::size_t>(pick.second)]) {
-                                        used[static_cast<std::size_t>(pick.first)] = true;
-                                        used[static_cast<std::size_t>(pick.second)] = true;
-                                        picked[static_cast<std::size_t>(k)] = pick;
+                                        wc.combos[(offset + n) % wc.combos.size()];
+                                    if (!used[static_cast<std::size_t>(pick.a)]
+                                        && !used[static_cast<std::size_t>(pick.b)]) {
+                                        used[static_cast<std::size_t>(pick.a)] = true;
+                                        used[static_cast<std::size_t>(pick.b)] = true;
+                                        picked[static_cast<std::size_t>(k)] = {pick.a, pick.b};
                                         found = true;
                                         break;
                                     }
@@ -950,6 +1007,24 @@ gameInfo<NumT> Game<NumT>::currentDecision() const {
         }
     }
     info.limpers = limpers;
+
+    // preflopCallers：最后一次翻前加注之后、用筹码跟注（betAmount>0）的人数，
+    // 供 3bet/squeeze 尺度参考。无加注（纯 limp 池）时恒为 0。
+    {
+        int raises = 0;
+        int callersAfterLastRaise = 0;
+        for (const actInfo& action : handActions_) {
+            if (action.stateCode != 0) continue;
+            if (action.act == RAISE) {
+                ++raises;
+                callersAfterLastRaise = 0; // 新加注重置跟注计数
+            } else if (action.act == CALL && action.betAmount > 0
+                && raises > 0) {
+                ++callersAfterLastRaise;
+            }
+        }
+        info.preflopCallers = (raises > 0) ? callersAfterLastRaise : 0;
+    }
     return info;
 }
 

@@ -64,6 +64,7 @@ struct gameInfo {
     bool isPreflopAggressor = false;   // 自己是否为最后翻前加注者
     int preflopAggressorBehind = -1;   // 最后翻前加注者的 playersBehind
     bool facingAllIn = false;          // 当前面对的最后下注/加注来自 all-in 玩家
+    int preflopCallers = 0;            // 翻前最后一次加注之后、投入筹码跟注的人数（用于 3bet 尺度）
     int bigBlind = 2;
     int smallBlind = 1;
 };

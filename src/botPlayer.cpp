@@ -1,5 +1,6 @@
 #include "botPlayer.h"
 #include "baselineRanges.h"
+#include "holdemPostflop.h"
 #include "gameLog.h"
 #include <algorithm>
 #include <climits>
@@ -11,12 +12,9 @@
 #include <vector>
 
 namespace preflop = holdem::preflop;
+namespace postflop = holdem::postflop;
 
 namespace {
-
-constexpr int kTextureDry = 0;
-constexpr int kTextureDynamic = 1;
-constexpr int kTextureLowConnected = 2;
 
 int behindFromPosition(const std::string& position, int playerNum) {
     if (position == " B B ") return 0;
@@ -29,119 +27,6 @@ int behindFromPosition(const std::string& position, int playerNum) {
         return std::max(6, playerNum > 1 ? playerNum - 1 : 6);
     }
     return 4;
-}
-
-// 从当前牌面提取听牌 outs 与牌面纹理（仅标准牌基线使用）。
-template<typename NumT>
-struct PostflopFeatures {
-    int outs = 0;
-    int texture = kTextureDry;
-    bool strongDraw = false;
-};
-
-template<typename NumT>
-PostflopFeatures<NumT> analyzePostflop(const gameInfo<NumT>& info) {
-    PostflopFeatures<NumT> features;
-    const int street = info.stateCode; // 1=flop, 2=turn, 3=river
-    if (street <= 0 || street > 3) return features;
-
-    bool present[13] = {};
-    int holeSuit[4] = {};
-    int boardSuit[4] = {};
-    for (const auto& card : info.handCards) {
-        const int rank = static_cast<int>(card.getNum());
-        const int suit = static_cast<int>(card.getSuit());
-        if (rank >= 0 && rank < 13) present[rank] = true;
-        if (suit >= 0 && suit < 4) ++holeSuit[suit];
-    }
-    for (const auto& card : info.publicCards) {
-        const int rank = static_cast<int>(card.getNum());
-        const int suit = static_cast<int>(card.getSuit());
-        if (rank >= 0 && rank < 13) present[rank] = true;
-        if (suit >= 0 && suit < 4) ++boardSuit[suit];
-    }
-
-    int flushOuts = 0;
-    int straightOuts = 0;
-    if (street < 3) {
-        for (int s = 0; s < 4; ++s) {
-            if (holeSuit[s] >= 1 && boardSuit[s] >= 1
-                && holeSuit[s] + boardSuit[s] == 4) {
-                flushOuts = 9;
-                break;
-            }
-        }
-        bool missing[13] = {};
-        int missingCount = 0;
-        const auto checkWindow = [&](const int ranks[5]) {
-            int have = 0;
-            int miss = -1;
-            for (int i = 0; i < 5; ++i) {
-                if (present[ranks[i]]) {
-                    ++have;
-                } else {
-                    miss = ranks[i];
-                }
-            }
-            if (have == 4 && miss >= 0 && !missing[miss]) {
-                missing[miss] = true;
-                ++missingCount;
-            }
-        };
-        for (int start = 0; start <= 8; ++start) {
-            const int ranks[5] = {
-                start, start + 1, start + 2, start + 3, start + 4};
-            checkWindow(ranks);
-        }
-        const int wheel[5] = {12, 0, 1, 2, 3};
-        checkWindow(wheel);
-        if (missingCount == 1) straightOuts = 4;
-        else if (missingCount >= 2) straightOuts = 8;
-    }
-    features.outs = std::min(15, flushOuts + straightOuts);
-    features.strongDraw = street < 3
-        && features.outs >= (street == 1 ? 8 : 6);
-
-    // 牌面纹理：翻牌/转牌/河牌公共牌。
-    if (info.publicCards.size() >= 3) {
-        bool boardRank[13] = {};
-        bool highBoard = false;
-        for (const auto& card : info.publicCards) {
-            const int rank = static_cast<int>(card.getNum());
-            if (rank >= 0 && rank < 13) {
-                boardRank[rank] = true;
-                if (rank >= 8) highBoard = true; // T 及以上
-            }
-        }
-        int maxBoardSuit = 0;
-        for (int s = 0; s < 4; ++s) {
-            maxBoardSuit = std::max(maxBoardSuit, boardSuit[s]);
-        }
-        bool connected = false;
-        const auto windowHasThree = [&](const int ranks[5]) {
-            int have = 0;
-            for (int i = 0; i < 5; ++i) {
-                if (boardRank[ranks[i]]) ++have;
-            }
-            return have >= 3;
-        };
-        for (int start = 0; start <= 8 && !connected; ++start) {
-            const int ranks[5] = {
-                start, start + 1, start + 2, start + 3, start + 4};
-            if (windowHasThree(ranks)) connected = true;
-        }
-        const int wheel[5] = {12, 0, 1, 2, 3};
-        if (!connected && windowHasThree(wheel)) connected = true;
-        const bool twoTonePlus = maxBoardSuit >= 2;
-        if (connected && !highBoard) {
-            features.texture = kTextureLowConnected;
-        } else if (connected || twoTonePlus) {
-            features.texture = kTextureDynamic;
-        } else {
-            features.texture = kTextureDry;
-        }
-    }
-    return features;
 }
 
 double valueBetThreshold(int street, int opponents) {
@@ -475,7 +360,8 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
         ? info.nonFoldedPlayers - 1
         : std::max(1, info.playerNum - 1);
     const bool ip = info.inPosition;
-    const auto features = analyzePostflop(info);
+    const auto features = postflop::analyzeBoard(info.handCards,
+                                                 info.publicCards, street);
     const bool allInCommit = info.facingAllIn
         || (info.maxRaise > 0 && toCall * 2 >= info.maxRaise);
     const double realization = equityRealization(
@@ -536,8 +422,8 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
         double fraction = 0.6;
         if (street == 1) {
             if (opponents >= 2) fraction = 2.0 / 3.0;
-            else if (features.texture == kTextureDry) fraction = 1.0 / 3.0;
-            else if (features.texture == kTextureDynamic) fraction = 0.5;
+            else if (features.texture == postflop::kTextureDry) fraction = 1.0 / 3.0;
+            else if (features.texture == postflop::kTextureDynamic) fraction = 0.5;
             else fraction = 2.0 / 3.0;
         } else if (street == 2) {
             fraction = opponents >= 2 ? 2.0 / 3.0 : 0.6;
@@ -574,14 +460,14 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
         if (opponents >= 2) {
             probability = equity >= 0.45 ? (ip ? 0.20 : 0.10) : 0.0;
             fraction = 2.0 / 3.0;
-        } else if (features.texture == kTextureDry) {
+        } else if (features.texture == postflop::kTextureDry) {
             fraction = 1.0 / 3.0;
             if (ip) {
                 probability = equity >= 0.35 ? 0.45 : 0.12;
             } else {
                 probability = equity >= 0.40 ? 0.30 : 0.0;
             }
-        } else if (features.texture == kTextureDynamic) {
+        } else if (features.texture == postflop::kTextureDynamic) {
             fraction = 0.5;
             probability = equity >= 0.40 ? (ip ? 0.35 : 0.20) : 0.0;
         } else {

@@ -57,6 +57,12 @@ HandMask callFourBetRange(int depthBucket, bool inPosition);
 // 面对全下的范围（用于短码与全下跟注）。
 HandMask callShoveRange(int depthBucket);
 
+// 全下开牌范围：识别到 all-in 加注时使用（短码即 push/fold，深码为极化价值）。
+HandMask openShoveRange(int depthBucket, int playersBehind);
+
+// 全下 3bet 范围：面对 all-in 加注时的 re-shove 范围。
+HandMask threeBetShoveRange(int depthBucket, int raiserBehind);
+
 // 翻前平跟/补齐范围（对手范围建模用）。
 HandMask limpRange(int depthBucket);
 

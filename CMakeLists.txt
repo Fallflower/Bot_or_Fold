@@ -44,6 +44,8 @@ set(HOLDEM_CORE_SOURCES
     src/humanPlayer.cpp
     src/botPlayer.cpp
     src/baselineRanges.cpp
+    src/holdemPostflop.cpp
+    src/rangeModel.cpp
     src/game.cpp
     src/gameController.cpp
     src/position.cpp
