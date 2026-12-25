@@ -443,6 +443,17 @@ if(BUILD_TESTING)
     target_compile_options(range_model_test PRIVATE ${HOLDEM_CXX_FLAGS})
     add_test(NAME range_model COMMAND range_model_test)
 
+    add_executable(opponent_profile_test tests/opponent_profile_test.cpp)
+    target_link_libraries(opponent_profile_test PRIVATE holdem_core)
+    target_compile_options(opponent_profile_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME opponent_profile COMMAND opponent_profile_test)
+
+    add_executable(bot_selfplay_test tests/bot_selfplay_test.cpp)
+    target_link_libraries(bot_selfplay_test PRIVATE holdem_core)
+    target_compile_options(bot_selfplay_test PRIVATE ${HOLDEM_CXX_FLAGS})
+    add_test(NAME bot_selfplay COMMAND bot_selfplay_test)
+    set_tests_properties(bot_selfplay PROPERTIES TIMEOUT 120)
+
     add_executable(server_limits_test tests/server_limits_test.cpp)
     target_link_libraries(server_limits_test PRIVATE holdem_server_lib)
     target_compile_options(server_limits_test PRIVATE ${HOLDEM_CXX_FLAGS})
@@ -552,6 +563,8 @@ if(BUILD_TESTING)
         baseline_policy_test
         postflop_features_test
         range_model_test
+        opponent_profile_test
+        bot_selfplay_test
         table_flow_test
         lobby_test
         server_integration_test

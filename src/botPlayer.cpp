@@ -115,6 +115,25 @@ double riverBluffProbability(double betFraction, bool inPosition,
     return p;
 }
 
+// ---- 对手统计适配（Phase 6 / P2-2）----
+// 阈值与调整幅度集中为命名常量，便于对弈校准。画像中性（全 0）时以下
+// 分支均不触发，行为与 v4 基线完全一致，保证纯 Bot 自对弈不受影响。
+constexpr double kAggressionHighThreshold = 0.60;  // 视为高侵略性的阈值
+constexpr double kAggrValueThresholdDelta = 0.05;  // 高侵略性：降低价值下注阈值
+constexpr double kAggrCallMarginDelta = 0.03;      // 高侵略性：调高跟注保证金
+constexpr double kFoldToCbetHighThreshold = 0.55;  // 视为高 fold-to-cbet 的阈值
+constexpr double kFoldToCbetBoostFactor = 1.5;     // 高 fold-to-cbet：c-bet 频率倍率
+constexpr double kFoldToCbetProbCap = 0.90;        // c-bet 频率上限（避免必然下注）
+constexpr double kCallingStationVpip = 0.55;       // 跟注站判定：高 VPIP
+constexpr double kCallingStationPfr = 0.20;        // 跟注站判定：低 PFR
+constexpr double kCallingStationBluffFactor = 0.5; // 跟注站：诈唬频率倍率
+
+// 跟注站：频繁入池但很少翻前加注（跟得多、不 raise）。
+bool isCallingStation(const OpponentProfile& profile) {
+    return profile.vpip >= kCallingStationVpip
+        && profile.pfr <= kCallingStationPfr;
+}
+
 } // namespace
 
 template<typename NumT>
@@ -519,6 +538,15 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
         ? info.nonFoldedPlayers - 1
         : std::max(1, info.playerNum - 1);
     const bool ip = info.inPosition;
+    // 对手统计适配（Phase 6）：中性画像时三个标志均为 false，行为不变。
+    const OpponentProfile& profile = info.opponentProfile;
+    const bool aggressiveOpponent =
+        profile.aggression >= kAggressionHighThreshold;
+    const bool foldsToCbet =
+        profile.foldToCbet >= kFoldToCbetHighThreshold;
+    const bool stationOpponent = isCallingStation(profile);
+    const double bluffFactor =
+        stationOpponent ? kCallingStationBluffFactor : 1.0;
     const auto features = postflop::analyzeBoard(info.handCards,
                                                  info.publicCards, street);
     const bool allInCommit = info.facingAllIn
@@ -536,7 +564,11 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
     if (opponents == 2) callMargin += 0.03;
     else if (opponents >= 3) callMargin += 0.06;
     if (facingRaise) callMargin += 0.03;
-    const double valueThreshold = valueBetThreshold(street, opponents);
+    // 高侵略性对手：面对其下注/加注要求更强牌力才继续（调高跟注保证金）。
+    if (aggressiveOpponent) callMargin += kAggrCallMarginDelta;
+    double valueThreshold = valueBetThreshold(street, opponents);
+    // 高侵略性对手跟注/再加注范围更宽，可用更弱的牌价值下注（降低阈值）。
+    if (aggressiveOpponent) valueThreshold -= kAggrValueThresholdDelta;
     const bool canRaise = std::find(info.legalActions.begin(),
                                     info.legalActions.end(), RAISE)
         != info.legalActions.end();
@@ -585,8 +617,8 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
         //    避免反加诈唬战。
         if (opponents == 1 && features.strongDraw && equity >= 0.25
             && allowRaise) {
-            const double semiProb = facingRaise
-                ? (ip ? 0.05 : 0.0) : (ip ? 0.25 : 0.10);
+            const double semiProb = (facingRaise
+                ? (ip ? 0.05 : 0.0) : (ip ? 0.25 : 0.10)) * bluffFactor;
             if (roll(semiProb)) {
                 betAmount = potRaiseAmount(kSemiBluffRaiseFrac);
                 return RAISE;
@@ -627,7 +659,8 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
 
     // 强听牌半诈唬下注（单挑）
     if (street < 3 && features.strongDraw && opponents == 1
-        && equity >= 0.25 && allowRaise && roll(ip ? 0.55 : 0.35)) {
+        && equity >= 0.25 && allowRaise
+        && roll((ip ? 0.55 : 0.35) * bluffFactor)) {
         const int bet = potSizedAmount(0.6);
         setBet(info.currentBet + bet);
         return RAISE;
@@ -654,6 +687,11 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
             fraction = 2.0 / 3.0;
             probability = equity >= 0.45 ? (ip ? 0.20 : 0.10) : 0.0;
         }
+        // 高 fold-to-cbet 对手：提高 c-bet 频率（乘以倍率并设上限）。
+        if (foldsToCbet && probability > 0.0) {
+            probability = std::min(
+                probability * kFoldToCbetBoostFactor, kFoldToCbetProbCap);
+        }
         if (probability > 0.0 && roll(probability)) {
             const int bet = potSizedAmount(fraction);
             setBet(info.currentBet + bet);
@@ -670,7 +708,8 @@ ACTION BotPlayer<NumT>::standardPostflop(const gameInfo<NumT>& info,
             && (static_cast<int>(info.handCards[0].getNum()) == kAceRankValue
                 || static_cast<int>(info.handCards[1].getNum()) == kAceRankValue);
         const double probability =
-            riverBluffProbability(kRiverBluffBetFrac, ip, holdsAce);
+            riverBluffProbability(kRiverBluffBetFrac, ip, holdsAce)
+            * bluffFactor;
         if (roll(probability)) {
             const int bet = potSizedAmount(kRiverBluffBetFrac);
             setBet(info.currentBet + bet);

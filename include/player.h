@@ -33,6 +33,16 @@ inline std::ostream &operator<<(std::ostream &out, const actInfo& t) {
 	return out;
 }
 
+// 对手统计画像（Phase 6 / P2-2）：由服务端/session 在两手之间累计并注入。
+// 全部字段默认中性（0 = 无信息），Bot 据此只做有限的三项调整；中性时行为
+// 与基线完全一致，保证回归安全。跨手持久化与协议扩展不在本阶段范围。
+struct OpponentProfile {
+    double vpip = 0.0;        // 主动入池率（0-1）
+    double pfr = 0.0;         // 翻前加注率（0-1）
+    double aggression = 0.0;  // 侵略性程度（0-1，越高越激进）
+    double foldToCbet = 0.0;  // 面对 c-bet 的弃牌率（0-1）
+};
+
 template<typename NumT = CARDNUM>
 struct gameInfo {
 	int playerNum;	   	 // 玩家数量
@@ -67,6 +77,7 @@ struct gameInfo {
     int preflopCallers = 0;            // 翻前最后一次加注之后、投入筹码跟注的人数（用于 3bet 尺度）
     int bigBlind = 2;
     int smallBlind = 1;
+    OpponentProfile opponentProfile;   // 对手统计画像（Phase 6，默认中性，不改变决策）
 };
 
 template<typename NumT = CARDNUM>

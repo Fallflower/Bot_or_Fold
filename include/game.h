@@ -50,6 +50,7 @@ private:
     // 本手按时间顺序记录的全部行动，用于按行动重建对手翻前范围。
     std::vector<actInfo> handActions_;
     int preflopAggressor_ = -1; // 最后翻前加注者座位；新一手重置为 -1
+    OpponentProfile opponentProfile_; // 对手统计画像（Phase 6）；默认中性
 
     void init_game();
     void releaseArrays();
@@ -111,6 +112,12 @@ public:
 
     gameInfo<NumT> currentDecision() const;
     DecisionRequest decisionRequest() const;
+    // 注入对手统计画像（Phase 6 / P2-2）：由服务端/session 在两手之间累计。
+    // 不设置时保持中性，Bot 行为与基线一致。
+    void setOpponentProfile(const OpponentProfile& profile) {
+        opponentProfile_ = profile;
+    }
+    OpponentProfile opponentProfile() const { return opponentProfile_; }
     void submitAction(const ActionCommand& command);
     // 服务端入口：动作必须来自当前行动座位。
     void submitActionForSeat(int seat, const ActionCommand& command);

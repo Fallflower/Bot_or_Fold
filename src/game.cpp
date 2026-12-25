@@ -1037,6 +1037,7 @@ gameInfo<NumT> Game<NumT>::currentDecision() const {
         }
         info.preflopCallers = (raises > 0) ? callersAfterLastRaise : 0;
     }
+    info.opponentProfile = opponentProfile_;
     return info;
 }
 
