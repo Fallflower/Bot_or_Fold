@@ -1,6 +1,6 @@
 # Bot or Fold 使用手册
 
-适用版本：**v1.1.0**
+适用版本：**v1.2.0**
 适用场景：局域网多人德州扑克，重点说明 **Android 手机开热点、在本机建服务器并创建房间** 的完整流程。
 
 ---
@@ -81,14 +81,14 @@
 - 支持 Vulkan 图形接口；
 - 建议 3 GB 以上内存。
 
-v1.1.0 的 Android 包是 **arm64-v8a**，不支持 32 位设备。
+v1.2.0 的 Android 包是 **arm64-v8a**，不支持 32 位设备。
 
 ### 2.2 下载
 
 从 GitHub Releases 下载：
 
 ```text
-Bot-or-Fold-1.1.0-Android-arm64-v8a.apk
+Bot-or-Fold-1.2.0-Android-arm64-v8a.apk
 ```
 
 发布页：
@@ -107,7 +107,7 @@ https://github.com/Fallflower/Bot_or_Fold/releases
 4. 如果提示“Play Protect 未识别”，确认文件来自上面的官方 Release 后再选择继续；
 5. 安装完成后打开 **Bot or Fold**。
 
-如果之前装过其他签名的测试版，可能提示“应用未安装”或签名冲突。先卸载旧版本，再安装 v1.1.0。
+如果之前装过其他签名的测试版，可能提示“应用未安装”或签名冲突。先卸载旧版本，再安装 v1.2.0。
 
 ### 2.4 首次打开
 
@@ -404,7 +404,7 @@ Android 上可以：
 
 ### 7.1 Windows
 
-1. 下载并解压 `Bot-or-Fold-1.1.0-Windows-x86_64.zip`；
+1. 下载并解压 `Bot-or-Fold-1.2.0-Windows-x86_64.zip`；
 2. 运行 `Bot or Fold.exe`；
 3. 首次运行如出现 SmartScreen，选择“更多信息 → 仍要运行”；
 4. 进入“在线 → 远程”，填写宿主地址和房间码。
@@ -422,28 +422,28 @@ Android 上可以：
 2. 执行：
 
 ```bash
-chmod +x Bot-or-Fold-1.1.0-Linux-x86_64.AppImage
-./Bot-or-Fold-1.1.0-Linux-x86_64.AppImage
+chmod +x Bot-or-Fold-1.2.0-Linux-x86_64.AppImage
+./Bot-or-Fold-1.2.0-Linux-x86_64.AppImage
 ```
 
 如果系统缺少 FUSE，可安装 `libfuse2`，或使用：
 
 ```bash
-./Bot-or-Fold-1.1.0-Linux-x86_64.AppImage --appimage-extract-and-run
+./Bot-or-Fold-1.2.0-Linux-x86_64.AppImage --appimage-extract-and-run
 ```
 
 加入或创建房间的步骤与 Windows 相同。
 
 ### 7.3 macOS（Apple Silicon）
 
-> v1.1.0 的 macOS DMG 因 GitHub 托管 macOS runner 容量不足暂未随 Release 提供，后续补发；Apple Silicon 用户可先按 README 从源码构建运行。以下为 DMG 发布后的安装步骤。
+> macOS arm64 DMG 为可选产物：GitHub 托管 macOS runner 可用且编译成功时随 Release 提供；若本次 Release 未附带，Apple Silicon 用户可按 README 从源码构建运行。以下为 DMG 提供时的安装步骤。
 
-1. 下载 `Bot-or-Fold-1.1.0-macOS-arm64.dmg`；
+1. 下载 `Bot-or-Fold-1.2.0-macOS-arm64.dmg`；
 2. 打开 DMG，把应用拖到“应用程序”；
 3. 首次打开如果被 Gatekeeper 拦截，右键应用选择“打开”，或到“系统设置 → 隐私与安全性”中允许；
 4. 加入或创建房间的步骤与 Windows 相同。
 
-v1.1.0 只提供 **Apple Silicon（M 系列）arm64** 包，不支持 Intel Mac。应用未做 Apple 公证。
+v1.2.0 只提供 **Apple Silicon（M 系列）arm64** 包，不支持 Intel Mac。应用未做 Apple 公证。
 
 ### 7.4 桌面 GUI 作为宿主
 
@@ -568,11 +568,11 @@ Bot 不算第二名真人。只有房主 + Bot 时不能开始在线牌局。
 
 ### 8.9 Android 打开后立即退出
 
-v1.1.0 需要 Vulkan。部分低端设备只有 OpenGL ES，可能无法运行。换一台支持 Vulkan 的手机或平板。
+v1.2.0 需要 Vulkan。部分低端设备只有 OpenGL ES，可能无法运行。换一台支持 Vulkan 的手机或平板。
 
 ### 8.10 macOS 无法打开
 
-- 确认是 Apple Silicon（M 系列），v1.1.0 不提供 Intel 包；
+- 确认是 Apple Silicon（M 系列），v1.2.0 不提供 Intel 包；
 - 右键应用选择“打开”；
 - 或到“系统设置 → 隐私与安全性”选择“仍要打开”；
 - 应用未公证，这是预期行为。
@@ -639,7 +639,7 @@ v1.1.0 需要 Vulkan。部分低端设备只有 OpenGL ES，可能无法运行�
 请用离线模式。
 
 **Q：Android 和 Windows / macOS / Linux 能一起玩吗？**  
-可以，使用同一个协议；建议都使用 v1.1.0。
+可以，使用同一个协议；建议都使用 v1.2.0。
 
 **Q：房间码安全吗？**  
 不安全，只是 4 位数字。请用热点密码和可信网络。
@@ -651,7 +651,7 @@ v1.1.0 需要 Vulkan。部分低端设备只有 OpenGL ES，可能无法运行�
 7777 被占用时应用会自动回退到临时端口，以界面显示为准。
 
 **Q：macOS Intel 能用吗？**  
-v1.1.0 只提供 Apple Silicon arm64 包。
+v1.2.0 只提供 Apple Silicon arm64 包。
 
 **Q：能公网联机吗？**  
 当前版本不提供公网大厅、NAT 穿透或 TLS。
@@ -703,7 +703,7 @@ Bot or Fold 房间
 
 遇到手册未覆盖的问题，请在 GitHub Issues 中附上：
 
-- 平台和版本（例如 Android 14 / v1.1.0）；
+- 平台和版本（例如 Android 14 / v1.2.0）；
 - 宿主还是客人；
 - 界面显示的地址、端口和错误提示；
 - 复现步骤。

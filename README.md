@@ -6,7 +6,7 @@
 
 支持标准德州扑克与 Short Deck，提供桌面 GUI、终端 CLI、Android 客户端和 MCP Agent 桥接。界面内置 English / 中文双语，并默认跟随系统语言。
 
-当前正式版本：**v1.1.0**。安装包见 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。
+当前正式版本：**v1.2.0**。安装包见 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。
 
 详细操作步骤见 [中文使用手册](docs/user-guide.zh-CN.md)，其中重点说明了 Android 手机热点宿主与建房流程。
 
@@ -306,23 +306,23 @@ claude mcp add holdem-agent -- /绝对路径/Bot_or_Fold/build/holdem_agent
 
 ## 下载与发布
 
-正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.1.0 提供：
+正式版本发布在 [GitHub Releases](https://github.com/Fallflower/Bot_or_Fold/releases)。v1.2.0 提供：
 
 | 平台 | 发布文件 | 说明 |
 |---|---|---|
-| Windows | `Bot-or-Fold-1.1.0-Windows-x86_64.zip` | 便携版，解压即用 |
-| Linux | `Bot-or-Fold-1.1.0-Linux-x86_64.AppImage` | 需要 `chmod +x` |
-| macOS (Apple Silicon) | 暂未提供 | GitHub macOS runner 容量不足，v1.1.0 暂缓发布，后续补发 |
-| Android | `Bot-or-Fold-1.1.0-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
+| Windows | `Bot-or-Fold-1.2.0-Windows-x86_64.zip` | 便携版，解压即用 |
+| Linux | `Bot-or-Fold-1.2.0-Linux-x86_64.AppImage` | 需要 `chmod +x` |
+| macOS (Apple Silicon) | `Bot-or-Fold-1.2.0-macOS-arm64.dmg` | 可选产物：macOS runner 可用且编译成功时随 Release 提供，否则从源码构建 |
+| Android | `Bot-or-Fold-1.2.0-Android-arm64-v8a.apk` | Android 8.0+，arm64，Vulkan |
 
-版本详情与安装说明见 [v1.1.0 发行说明](docs/release-notes/v1.1.0.md)。
+版本详情与安装说明见 [v1.2.0 发行说明](docs/release-notes/v1.2.0.md)。
 
 发布流程由 GitHub Actions 驱动：
 
 - 推送 `v*` tag 或手动触发 `Release` workflow；
 - 先构建并运行 Linux 上的全部 CTest；
-- 通过后由 **Matrix** 并行执行 Linux AppImage、Windows portable ZIP、macOS arm64 DMG 和 Android APK 四个打包任务；
-- 测试与四个平台全部成功后，创建 GitHub Release，并附上 `SHA256SUMS.txt`。
+- 通过后由 **Matrix** 并行执行 Linux AppImage、Windows portable ZIP 和 Android APK 三个打包任务；macOS arm64 DMG 为独立可选任务（`continue-on-error`），编译成功则随 Release 附上，失败或超时则跳过；
+- 测试与三个必备平台全部成功后（macOS 可选任务无论成败），创建 GitHub Release，并附上 `SHA256SUMS.txt`。
 
 版本号只有一个来源：仓库根目录的 [VERSION](VERSION)。tag 必须与它一致，预发布 tag 可以带后缀（例如 `v1.1.0-rc.1`）。Android 的具体 SDK/NDK/Gradle 要求见 [Android/README.md](Android/README.md)。
 
@@ -387,7 +387,7 @@ Copyright (C) 2026 Fallflower 和贡献者。
 [Release](https://github.com/Fallflower/Bot_or_fold/releases) 提供；也可以执行：
 
 ```bash
-git clone --recurse-submodules --branch v1.1.0 https://github.com/Fallflower/Bot_or_fold.git
+git clone --recurse-submodules --branch v1.2.0 https://github.com/Fallflower/Bot_or_fold.git
 ```
 
 源码包内含构建脚本，桌面构建方法见本文，Android 构建方法见 [Android/README.md](Android/README.md)。
