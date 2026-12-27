@@ -114,13 +114,8 @@ jobs:
             os: windows-latest
             artifact: windows-portable
             glob: "*.zip"
-          # macOS arm64 DMG 暂时停用：GitHub 托管 macOS runner 容量不足，
-          # 待可稳定获取后恢复此矩阵项和 release 校验数量。
-          # - platform: macos
-          #   name: macOS arm64 DMG
-          #   os: macos-15
-          #   artifact: macos-dmg
-          #   glob: "*.dmg"
+          # macOS arm64 DMG 移至下方独立可选任务 build-macos（continue-on-error）：
+          # runner 可用且编译成功时随 Release 附上 DMG，否则跳过、不阻塞发布。
           - platform: android
             name: Android arm64-v8a APK
             os: ubuntu-latest
@@ -195,7 +190,7 @@ jobs:
             python3-pil
 
       # ---------------------------------------------------------------------
-      # 平台构建；四个矩阵任务并行执行
+      # 平台构建；三个矩阵任务并行执行（macOS 为独立可选任务 build-macos）
       # ---------------------------------------------------------------------
 
       - name: Build Linux AppImage
@@ -261,100 +256,6 @@ jobs:
           test -s "dist/Bot-or-Fold-${VERSION}-Windows-x86_64.zip"
           cmake -E tar tf "dist/Bot-or-Fold-${VERSION}-Windows-x86_64.zip"
 
-      - name: Generate macOS application icon
-        if: matrix.platform == 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          {
-            mkdir -p build-icons/BotOrFold.iconset
-            sips -z 16 16 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16.png
-            sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16@2x.png
-            sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32.png
-            sips -z 64 64 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32@2x.png
-            sips -z 128 128 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128.png
-            sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128@2x.png
-            sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256.png
-            sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256@2x.png
-            sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512.png
-            sips -z 1024 1024 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512@2x.png
-            iconutil -c icns build-icons/BotOrFold.iconset \
-              -o build-icons/BotOrFold.icns
-          } 2>&1 | tee macos-icon.log
-
-      - name: Configure macOS arm64 build
-        if: matrix.platform == 'macos'
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          cmake -S . -B build-release -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
-            -DHOLDEM_BUILD_CLI=OFF \
-            -DHOLDEM_VERSION="$VERSION" \
-            -DPNG_ARM_NEON=off \
-            -DHOLDEM_APP_ICON="$PWD/build-icons/BotOrFold.icns" \
-            2>&1 | tee macos-configure.log
-
-      - name: Build macOS arm64 application
-        if: matrix.platform == 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake --build build-release --parallel 2>&1 | tee macos-build.log
-
-      - name: Verify macOS arm64 application
-        if: matrix.platform == 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          binary="build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
-          test -f "$binary"
-          archs=$(lipo -archs "$binary")
-          echo "macOS architectures: [$archs]"
-          case "$archs" in
-            *arm64*) ;;
-            *) echo "error: expected arm64, got '$archs'"; exit 1 ;;
-          esac
-          # The linker ad-hoc signs arm64 executables. The app is intentionally
-          # not notarized, so the DMG is distributed unsigned for right-click Open.
-
-      - name: Create macOS DMG
-        if: matrix.platform == 'macos'
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          {
-            mkdir -p dist
-            cpack --config build-release/CPackConfig.cmake -G DragNDrop -B dist
-            mv dist/Bot-or-Fold-macOS.dmg \
-              "dist/Bot-or-Fold-${VERSION}-macOS-arm64.dmg"
-            test -s "dist/Bot-or-Fold-${VERSION}-macOS-arm64.dmg"
-          } 2>&1 | tee macos-dmg.log
-
-      - name: Report macOS build diagnostics
-        if: failure() && matrix.platform == 'macos'
-        shell: bash
-        run: |
-          for log in macos-icon.log macos-configure.log macos-build.log \
-                     macos-dmg.log; do
-            if [[ -f "$log" ]]; then
-              {
-                echo "### $log"
-                echo '```'
-                tail -80 "$log"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-              message=$(tail -80 "$log" | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-3500)
-              echo "::error title=macOS ${log}::${message}"
-            fi
-          done
-
       - name: Build Android release APK
         if: matrix.platform == 'android'
         env:
@@ -379,10 +280,129 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # macOS arm64 DMG：可选产物。GitHub 托管 macOS runner 容量不稳定，
+  # 独立成 continue-on-error 任务——编译成功则随 Release 附上 DMG，
+  # 失败或超时则跳过，不影响其余平台产物与发布。
+  build-macos:
+    name: macOS arm64 DMG (optional)
+    needs: prepare
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Generate macOS application icon
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            mkdir -p build-icons/BotOrFold.iconset
+            sips -z 16 16 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16.png
+            sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_16x16@2x.png
+            sips -z 32 32 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32.png
+            sips -z 64 64 assets/icon.png --out build-icons/BotOrFold.iconset/icon_32x32@2x.png
+            sips -z 128 128 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128.png
+            sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_128x128@2x.png
+            sips -z 256 256 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256.png
+            sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_256x256@2x.png
+            sips -z 512 512 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512.png
+            sips -z 1024 1024 assets/icon.png --out build-icons/BotOrFold.iconset/icon_512x512@2x.png
+            iconutil -c icns build-icons/BotOrFold.iconset \
+              -o build-icons/BotOrFold.icns
+          } 2>&1 | tee macos-icon.log
+
+      - name: Configure macOS arm64 build
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DHOLDEM_BUILD_CLI=OFF \
+            -DHOLDEM_VERSION="$VERSION" \
+            -DPNG_ARM_NEON=off \
+            -DHOLDEM_APP_ICON="$PWD/build-icons/BotOrFold.icns" \
+            2>&1 | tee macos-configure.log
+
+      - name: Build macOS arm64 application
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build-release --parallel 2>&1 | tee macos-build.log
+
+      - name: Verify macOS arm64 application
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build-release/Bot or Fold.app/Contents/MacOS/Bot or Fold"
+          test -f "$binary"
+          archs=$(lipo -archs "$binary")
+          echo "macOS architectures: [$archs]"
+          case "$archs" in
+            *arm64*) ;;
+            *) echo "error: expected arm64, got '$archs'"; exit 1 ;;
+          esac
+          # The linker ad-hoc signs arm64 executables. The app is intentionally
+          # not notarized, so the DMG is distributed unsigned for right-click Open.
+
+      - name: Create macOS DMG
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          {
+            mkdir -p dist
+            cpack --config build-release/CPackConfig.cmake -G DragNDrop -B dist
+            mv dist/Bot-or-Fold-macOS.dmg \
+              "dist/Bot-or-Fold-${VERSION}-macOS-arm64.dmg"
+            test -s "dist/Bot-or-Fold-${VERSION}-macOS-arm64.dmg"
+          } 2>&1 | tee macos-dmg.log
+
+      - name: Report macOS build diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          for log in macos-icon.log macos-configure.log macos-build.log \
+                     macos-dmg.log; do
+            if [[ -f "$log" ]]; then
+              {
+                echo "### $log"
+                echo '```'
+                tail -80 "$log"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              message=$(tail -80 "$log" | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-3500)
+              echo "::error title=macOS ${log}::${message}"
+            fi
+          done
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-dmg
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [prepare, test, build]
+    # build-macos 为可选任务：其失败、超时或缺席都不阻塞发布，
+    # 因此这里显式只检查 prepare/test/build 的结果。
+    if: >-
+      !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.prepare.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.build.result == 'success'
+    needs: [prepare, test, build, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -413,11 +433,29 @@ jobs:
 
       - name: Generate SHA-256 checksums
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           cd release-assets
           find . -maxdepth 1 -type f -printf '%f\n' | sort
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          # 必备产物：Linux / Windows / Android / 源码包；
+          # macOS DMG 为可选——build-macos 失败或超时缺席时不阻塞发布。
+          for required in \
+            "Bot-or-Fold-${VERSION}-Linux-x86_64.AppImage" \
+            "Bot-or-Fold-${VERSION}-Windows-x86_64.zip" \
+            "Bot-or-Fold-${VERSION}-Android-arm64-v8a.apk" \
+            "Bot-or-Fold-${VERSION}-source.tar.gz"; do
+            if [[ ! -s "$required" ]]; then
+              echo "::error::missing required asset: $required"
+              exit 1
+            fi
+          done
+          if compgen -G "Bot-or-Fold-${VERSION}-macOS-arm64.dmg" > /dev/null; then
+            echo "Optional macOS DMG present; including it in the release."
+          else
+            echo "Optional macOS DMG absent (build-macos skipped or failed); continuing without it."
+          fi
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
