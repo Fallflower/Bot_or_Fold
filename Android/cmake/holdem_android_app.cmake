@@ -45,6 +45,10 @@ set_target_properties(holdem_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(main SHARED
     "${EUI_NEO_ROOT}/core/app/sdl2_app_main.cpp"
     "${HOLDEM_ROOT}/src/gui/app.cpp"
+    "${HOLDEM_ROOT}/src/gui/app_online.cpp"
+    "${HOLDEM_ROOT}/src/gui/app_settings.cpp"
+    "${HOLDEM_ROOT}/src/gui/app_setup_view.cpp"
+    "${HOLDEM_ROOT}/src/gui/app_views.cpp"
     "${HOLDEM_ROOT}/src/gui/local_host.cpp"
     "${HOLDEM_ROOT}/src/gui/presentation.cpp"
 )
@@ -53,7 +57,7 @@ target_include_directories(main PRIVATE
     "${EUI_NEO_ROOT}"
     "${HOLDEM_ROOT}/include"
 )
-# app.cpp 的在线模式使用 RemoteSession，Android 目标必须像桌面 GUI
+# app_online.cpp 的在线模式使用 RemoteSession，Android 目标必须像桌面 GUI
 # 一样链接 client 库；同时把 server 库链入同一进程，供热点宿主模式启动。
 # holdem_net/holdem_protocol 会作为其公共依赖传递进来。
 target_link_libraries(main PRIVATE
