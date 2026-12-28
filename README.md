@@ -1,6 +1,6 @@
 # Bot or Fold
 
-**English** | [简体中文](README.md)
+[English](README.en.md) | 简体中文
 
 > 一款支持局域网多人联机的德州扑克游戏，内置会计算赔率的 Bot 对手，并可通过 MCP 接入 AI Agent。
 
